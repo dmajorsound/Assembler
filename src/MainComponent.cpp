@@ -333,7 +333,7 @@ MainComponent::RowState MainComponent::rowState(const ItemDef& it) const {
 
     // can it be installed at all?
     bool available = false;
-    if (it.isFiles()) available = true;
+    if (it.isFiles()) available = r == nullptr || r->state != 2;
     else if (it.source == "url") available = it.link.isNotEmpty() && !(r != nullptr && r->state == 2 && r->error.contains("web page"));
     else available = r != nullptr && r->state == 1 && r->asset.isNotEmpty();
     if (!available) {
@@ -351,6 +351,11 @@ MainComponent::RowState MainComponent::rowState(const ItemDef& it) const {
     bool update = false;
     if (it.isFiles()) {
         if (in->record.rev < it.rev) { update = true; s.from = "r" + juce::String(in->record.rev); s.to = "r" + juce::String(it.rev); }
+        else if (r != nullptr && r->state == 1 && r->stamp.isNotEmpty() && in->record.stamp.isNotEmpty() && r->stamp != in->record.stamp) {
+            s.dot = true; s.statusColour = p.redText; s.needed = true;
+            s.status = "New files from Bernd";
+            return s;
+        }
     } else if (watched) {
         if (r != nullptr && r->state == 1 && r->stamp.isNotEmpty() && in->record.stamp.isNotEmpty() && r->stamp != in->record.stamp) {
             s.dot = true; s.statusColour = p.redText; s.needed = true;

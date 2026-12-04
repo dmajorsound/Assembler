@@ -186,7 +186,7 @@ var KINDS={plugin:"Plug-in",app:"App",extension:"REAPER extension",config:"REAPE
 var PRESETS={
  keymaps:{label:"REAPER: KeyMaps",mac:"{REAPER}/KeyMaps",win:"{REAPER}\\KeyMaps"},
  menus:{label:"REAPER: MenuSets",mac:"{REAPER}/MenuSets",win:"{REAPER}\\MenuSets"},
- scripts:{label:"REAPER: Scripts / Ada",mac:"{REAPER}/Scripts/ADA",win:"{REAPER}\\Scripts\\ADA"},
+ scripts:{label:"REAPER: Scripts / ADA",mac:"{REAPER}/Scripts/ADA",win:"{REAPER}\\Scripts\\ADA"},
  effects:{label:"REAPER: Effects (JSFX) / Ada",mac:"{REAPER}/Effects/ADA",win:"{REAPER}\\Effects\\ADA"},
  themes:{label:"REAPER: ColorThemes",mac:"{REAPER}/ColorThemes",win:"{REAPER}\\ColorThemes"},
  templates:{label:"REAPER: ProjectTemplates",mac:"{REAPER}/ProjectTemplates",win:"{REAPER}\\ProjectTemplates"},
@@ -196,7 +196,7 @@ var PRESETS={
  resource:{label:"REAPER: main folder (reaper-kb.ini etc.)",mac:"{REAPER}",win:"{REAPER}"},
  custom:{label:"Another folder",mac:"",win:""}
 };
-var MODES={add:"Add only if missing","replace":"Replace, back up the old file first",merge:"Merge, keep the student's own"};
+var MODES={add:"Add only if missing","replace":"Replace, back up the old file first",merge:"Merge, keep the student's own",unzip:"Unpack the ZIP into this folder"};
 var DEFAULT_ARGS="/VERYSILENT /SUPPRESSMSGBOXES /NORESTART";
 
 function sampleManifest(){return{schema:1,revision:12,updated:"2026-12-03T10:00:00Z",
@@ -395,8 +395,9 @@ function renderEditor(){
      (det==="manual"?'<div class="f"><label for="sVer">Version number</label><input type="text" id="sVer" class="mono" value="'+esc(s.version||"")+'"></div>':'')+
      '<small style="margin:-6px 0 12px;display:block;color:var(--sub);font-size:12px">Paste the direct file link, the one that starts the download. '+(det==="auto"?'ADA remembers what it downloaded and offers an update when the file at the link changes, so the link must always point to the newest file. ':'Students see an update when you change the number. ')+'Pages with a login or a vendor app (like iLok or Native Access) cannot be downloaded by ADA.</small>';
  }else{
-  h+='<div class="drop" id="drop">Drop files here or <button type="button" class="btn sec small" id="pickFiles" style="display:inline-block;margin-left:6px">Choose files</button><input type="file" id="fileIn" multiple hidden></div><div id="fileList">'+fileListHtml()+'</div>'+
-     '<small style="margin:0 0 12px;display:block;color:var(--sub);font-size:12px">{REAPER} stands for the REAPER resource folder on each student’s computer. ADA adds a new revision number each time you change the files, so students see an update.</small>';
+  h+='<div class="drop" id="drop">Drop files here or <button type="button" class="btn sec small" id="pickFiles" style="display:inline-block;margin-left:6px">Choose files</button><input type="file" id="fileIn" multiple hidden></div>'+
+     '<div class="f" style="display:flex;gap:8px;align-items:flex-end"><div style="flex:1"><label for="fLink">Or a file on your server (direct link)</label><input type="url" id="fLink" placeholder="https://dmajorsound.com/ada/FilmSound.ReaperKeyMap"></div><button type="button" class="btn sec small" id="addLink" style="margin-bottom:2px">Add link</button></div><div id="fileList">'+fileListHtml()+'</div>'+
+     '<small style="margin:0 0 12px;display:block;color:var(--sub);font-size:12px">{REAPER} stands for the REAPER resource folder on each student’s computer. ADA adds a new revision number each time you change the files, so students see an update. Files on your server: ADA also notices when you replace the file there, without a new publish.</small>';
  }
  h+='</div>';
  if(s.type!=="files"){
@@ -418,7 +419,7 @@ function fileListHtml(){
  if(!it.files.length)return '<p class="note" style="padding:0 0 10px">No files yet.</p>';
  it.files.forEach(function(f,i){
   var pr=PRESETS[f.preset]||PRESETS.custom;
-  h+='<div class="fl"><div class="h"><b>'+esc(f.name)+'</b><span>'+fmtSize(f.size)+'</span><button type="button" class="x" data-rmfile="'+i+'">Remove</button></div>'+
+  h+='<div class="fl"><div class="h"><b>'+esc(f.name)+'</b><span>'+(f.url?'<span class="mono" title="'+esc(f.url)+'">'+esc(f.url.replace(/^https:\/\//,"").slice(0,48))+'</span>':fmtSize(f.size))+'</span><button type="button" class="x" data-rmfile="'+i+'">Remove</button></div>'+
    '<div class="two"><div><label class="lab" for="fp'+i+'">Goes into</label><select id="fp'+i+'" data-fp="'+i+'">'+Object.keys(PRESETS).map(function(k){return opt(k,PRESETS[k].label,f.preset)}).join("")+'</select></div>'+
    '<div><label class="lab" for="fm'+i+'">If it already exists</label><select id="fm'+i+'" data-fm="'+i+'">'+Object.keys(MODES).map(function(k){return opt(k,MODES[k],f.mode)}).join("")+'</select></div></div>'+
    (f.preset==="custom"?'<div class="two" style="margin-top:8px"><div><label class="lab" for="fcm'+i+'">macOS folder</label><input type="text" class="mono" id="fcm'+i+'" data-fcm="'+i+'" value="'+esc(f.mac)+'"></div><div><label class="lab" for="fcw'+i+'">Windows folder</label><input type="text" class="mono" id="fcw'+i+'" data-fcw="'+i+'" value="'+esc(f.win)+'"></div></div>':'<div class="path mono">'+esc(f.mac)+'<br>'+esc(f.win)+'</div>')+'</div>';
@@ -433,6 +434,8 @@ function bindEditor(){
  [].forEach.call(d.querySelectorAll("input[type=checkbox]"),function(c){c.addEventListener("change",function(){c.nextElementSibling.classList.toggle("on",c.checked)})});
  if($("pickFiles")){
   $("pickFiles").addEventListener("click",function(){$("fileIn").click()});
+  $("addLink").addEventListener("click",addLink);
+  $("fLink").addEventListener("keydown",function(e){if(e.key==="Enter"){e.preventDefault();addLink()}});
   $("fileIn").addEventListener("change",function(e){addFiles(e.target.files)});
   var dr=$("drop");
   ["dragenter","dragover"].forEach(function(n){dr.addEventListener(n,function(e){e.preventDefault();dr.classList.add("over")})});
@@ -473,6 +476,19 @@ function addFiles(list){
  });
  Promise.all(tasks).then(function(){$("fileList").innerHTML=fileListHtml()})
 }
+function addLink(){
+ var it=E.item;syncFromForm();
+ var u=$("fLink").value.trim();
+ if(!/^https:\/\/[^\s"'<>]+\.[^\s"'<>]+$/.test(u)){toast("Paste the direct link to the file. It starts with https://");return}
+ var name=decodeURIComponent(u.split("?")[0].split("/").pop()||"").replace(/[^A-Za-z0-9._ +()-]/g,"_");
+ if(!name||name.indexOf(".")<0){toast("The link must end with the file name, like …/FilmSound.ReaperKeyMap");return}
+ var preset=guessPreset(name);
+ it.files=it.files.filter(function(x){return x.name!==name});
+ it.files.push({name:name,url:u,size:0,sha256:"",preset:preset,mac:PRESETS[preset].mac,win:PRESETS[preset].win,mode:/\.zip$/i.test(name)?"unzip":preset==="keymaps"?"merge":"replace"});
+ E.linksChanged=true;
+ $("fLink").value="";
+ $("fileList").innerHTML=fileListHtml();
+}
 function guessPreset(n){
  var l=n.toLowerCase();
  if(/\.reapermap$|\.reaperkeymap$/.test(l))return"keymaps";
@@ -504,12 +520,13 @@ function saveEditor(){
  if(E.isNew){
   var id=slug(it.name),n=id,k=2;while(itemById(S.draft,n)){n=id+"-"+k++}
   it.id=n;
-  it.files.forEach(function(f){var np=f.path.replace(/^files\/[^/]+\//,"files/"+it.id+"/");if(E.newFiles[f.name]){E.newFiles[f.name].path=np}f.path=np});
+  it.files.forEach(function(f){if(!f.path)return;var np=f.path.replace(/^files\/[^/]+\//,"files/"+it.id+"/");if(E.newFiles[f.name]){E.newFiles[f.name].path=np}f.path=np});
  }
  // files: new uploads go to the pending list; removed ones are deleted from the repo on publish
  var before=E.isNew?[]:(itemById(S.draft,E.origId).files||[]);
  var changed=false;
- before.forEach(function(b){if(!it.files.some(function(f){return f.path===b.path})){S.deletePaths[b.path]=true;changed=true}});
+ before.forEach(function(b){if(b.url){if(!it.files.some(function(f){return f.url===b.url&&f.name===b.name&&f.mode===b.mode&&f.mac===b.mac}))changed=true;return}if(!it.files.some(function(f){return f.path===b.path})){S.deletePaths[b.path]=true;changed=true}});
+ if(E.linksChanged)changed=true;
  Object.keys(E.newFiles).forEach(function(n){var nf=E.newFiles[n];if(it.files.some(function(f){return f.path===nf.path})){S.pending[nf.path]={size:nf.size,b64:nf.b64};delete S.deletePaths[nf.path];changed=true}});
  if(s.type==="files"){if(changed||E.isNew)it.rev=(E.isNew?0:(itemById(S.draft,E.origId).rev||0))+1;else it.rev=itemById(S.draft,E.origId).rev}
  if(E.isNew){S.draft.items.push(it)}
@@ -531,7 +548,7 @@ function removeItem(){
  var it=itemById(S.draft,E.origId);
  if(!window.__confirmDel){window.__confirmDel=true;var b=$("eDel");b.textContent="Click again to remove";setTimeout(function(){window.__confirmDel=false;if(b)b.textContent="Remove item"},3000);return}
  window.__confirmDel=false;
- (it.files||[]).forEach(function(f){S.deletePaths[f.path]=true;delete S.pending[f.path]});
+ (it.files||[]).forEach(function(f){if(!f.path)return;S.deletePaths[f.path]=true;delete S.pending[f.path]});
  S.draft.items=S.draft.items.filter(function(x){return x.id!==E.origId});
  closeEditor();render();toast("Item removed")
 }
@@ -597,7 +614,7 @@ function publish(){
   var dels=Object.keys(S.deletePaths);
   if(!dels.length&&!man.items.length)return[];
   return gh(base+"/git/trees/"+baseTree+"?recursive=1").then(function(r){return r.json()}).then(function(t){
-   var keep={};man.items.forEach(function(it){keep["icons/"+it.id+".png"]=1;(it.files||[]).forEach(function(f){keep[f.path]=1})});
+   var keep={};man.items.forEach(function(it){keep["icons/"+it.id+".png"]=1;(it.files||[]).forEach(function(f){if(f.path)keep[f.path]=1})});
    var rm=[];(t.tree||[]).forEach(function(n){
     if(n.type!=="blob")return;
     if(S.deletePaths[n.path]&&!keep[n.path])rm.push(n.path);

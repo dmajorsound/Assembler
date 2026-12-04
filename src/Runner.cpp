@@ -161,7 +161,8 @@ bool Runner::fetchItem(PlanItem& it, const juce::File& dir) {
             const juce::File target = sub.getChildFile(juce::String(k++) + "_" + f.name);
             juce::String err;
             const juce::int64 base = done, part = juce::jmax((juce::int64)1, f.size);
-            const bool ok = download(juce::String(kRaw) + f.path.replace(" ", "%20"), target,
+            const juce::String from = f.url.isNotEmpty() ? f.url : juce::String(kRaw) + f.path.replace(" ", "%20");
+            const bool ok = download(from, target,
                                      [this, id, base, part, total](double p) {
                                          std::lock_guard<std::mutex> l(mu);
                                          st[id].progress = total > 0 ? juce::jlimit(0.0, 1.0, ((double)base + juce::jmax(0.0, p) * (double)part) / (double)total) : -1.0;
@@ -209,6 +210,7 @@ void Runner::installFiles(PlanItem& it, const juce::File& dir) {
     next.rev = it.item.rev;
     next.version = "r" + juce::String(it.item.rev);
     next.kbLines = rec.kbLines;
+    next.stamp = it.remote.stamp;   // files on Bernd's server: what they were when ADA copied them
     const juce::File sub = dir.getChildFile(id);
     juce::String problem;
     int k = 0;
@@ -217,6 +219,16 @@ void Runner::installFiles(PlanItem& it, const juce::File& dir) {
         const juce::File folder = resolveTarget(f.target);
         if (folder == juce::File()) { problem = f.name + ": the folder isn't allowed"; logLine(id + ": " + problem + " (" + f.target + ")"); continue; }
         if (!folder.createDirectory()) { problem = f.name + ": the folder can't be made"; continue; }
+        if (f.mode == "unzip") {
+            // a ZIP from Bernd: unpacked into the folder (JUCE keeps every entry inside it)
+            juce::ZipFile z(src);
+            if (z.getNumEntries() == 0 || !z.uncompressTo(folder, true).wasOk()) { problem = f.name + ": can't be unpacked"; continue; }
+            for (int e = 0; e < z.getNumEntries() && e < 2000; e++)
+                if (auto* en = z.getEntry(e); en != nullptr && !en->filename.endsWith("/"))
+                    next.files.add(folder.getChildFile(en->filename).getFullPathName());
+            logLine(id + ": " + f.name + " unpacked into " + folder.getFullPathName());
+            continue;
+        }
         const juce::File dst = folder.getChildFile(f.name);
         if (f.mode == "add" && dst.exists()) { next.files.add(dst.getFullPathName()); continue; }   // the student's copy stays
         // replace (and merge): the student's old file is kept next to it, when it was different
