@@ -41,7 +41,9 @@ static const char* kAdminManifest = R"json({
       "files": [ { "name": "FilmSound.ReaperKeyMap", "path": "files/keys/FilmSound.ReaperKeyMap", "size": 41200,
                    "sha256": "7c249183dc9f7c249183dc9f7c249183dc9f7c249183dc9f7c249183dc9f7c24", "preset": "keymaps",
                    "mac": "{REAPER}/KeyMaps", "win": "{REAPER}\\KeyMaps", "mode": "merge" },
-                 { "name": "evil", "path": "../../etc/passwd", "mac": "{REAPER}", "win": "{REAPER}", "mode": "replace" } ],
+                 { "name": "evil", "path": "../../etc/passwd", "mac": "{REAPER}", "win": "{REAPER}", "mode": "replace" },
+                 { "name": "Templates.zip", "url": "https://dmajorsound.com/ada/Templates.zip", "mac": "{REAPER}/ProjectTemplates", "win": "{REAPER}\\ProjectTemplates", "mode": "unzip" },
+                 { "name": "x.lua", "url": "http://dmajorsound.com/x.lua", "mac": "{REAPER}", "win": "{REAPER}", "mode": "replace" } ],
       "rev": 12 }
   ]
 })json";
@@ -69,7 +71,8 @@ int main(int argc, char** argv) {
     expect(labs && labs->winArgs == "/S", "Windows switches: only /options survive");
     expect(labs && labs->detectId == "Spitfire Audio", "detect hint");
     expect(page && !page->here, "a link that isn't https is not offered");
-    expect(keys && keys->files.size() == 1 && keys->rev == 12 && keys->files[0].mode == "merge", "Bernd's files: the bad path is left out");
+    expect(keys && keys->files.size() == 2 && keys->rev == 12 && keys->files[0].mode == "merge", "Bernd's files: the bad path and the http link are left out");
+    expect(keys && keys->files[1].url == "https://dmajorsound.com/ada/Templates.zip" && keys->files[1].mode == "unzip" && keys->files[1].path.isEmpty(), "a file on Bernd's server, unpacked");
 
     // 2. merging shortcuts
     const juce::String student = "KEY 1 65 40001 0\nKEY 1 66 40002 0\nSCR 4 0 RS1 \"Custom: old\" old.lua\n";

@@ -51,7 +51,10 @@ jobs:
               assert re.fullmatch(r'[a-z0-9-]{1,40}', it['id']), it['id']
               assert it['id'] not in ids; ids.add(it['id'])
               for f in it.get('files') or []:
-                  assert os.path.exists(f['path']), 'missing in the repository: ' + f['path']
+                  if f.get('url'):
+                      assert f['url'].startswith('https://'), 'not an https link: ' + f['url']
+                  else:
+                      assert os.path.exists(f['path']), 'missing in the repository: ' + f['path']
           print('ok:', ', '.join(sorted(ids)))
           PY
       - name: Build the checks

@@ -217,7 +217,7 @@
       "install": {
         "macType": "pkg",
         "winType": "exe",
-        "winArgs": "",
+        "winArgs": "/S",
         "admin": true,
         "detectMac": "",
         "detectWin": ""
@@ -254,7 +254,7 @@
       "install": {
         "macType": "pkg",
         "winType": "exe",
-        "winArgs": "",
+        "winArgs": "/S",
         "admin": true,
         "detectMac": "",
         "detectWin": ""
@@ -292,7 +292,7 @@
         "macType": "dmg",
         "winType": "exe",
         "winArgs": "",
-        "admin": true,
+        "admin": false,
         "detectMac": "Kilohearts Installer",
         "detectWin": "Kilohearts"
       },

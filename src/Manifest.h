@@ -14,8 +14,9 @@ namespace ada {
 // One of Bernd's own files (REAPER shortcuts, menus, scripts ...): where it is in the repository, where it goes here
 struct FileDef {
     juce::String name, path, sha256;
+    juce::String url;              // a file on Bernd's own server (instead of a path in the repository)
     juce::String target;           // this system's folder, may start with {REAPER}
-    juce::String mode;             // add | replace | merge
+    juce::String mode;             // add | replace | merge | unzip
     juce::int64 size = 0;
 };
 

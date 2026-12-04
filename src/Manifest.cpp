@@ -108,12 +108,14 @@ bool Catalog::parse(const juce::String& json, Manifest& m) {
                 if (auto* fs = t["files"].getArray())
                     for (auto& f : *fs) {
                         FileDef fd;
-                        fd.name = str(f, "name"); fd.path = str(f, "path"); fd.sha256 = str(f, "sha256").toLowerCase();
+                        fd.name = str(f, "name"); fd.path = str(f, "path"); fd.url = str(f, "url"); fd.sha256 = str(f, "sha256").toLowerCase();
                         fd.target = cleanTarget(str(f, kOs)); fd.mode = str(f, "mode");
                         fd.size = (juce::int64)f["size"];
-                        if (!plain(fd.name, 120, " ._-+()") || !repoPath(fd.path) || fd.target.isEmpty()) continue;
+                        if (fd.url.isNotEmpty()) { if (!httpsUrl(fd.url)) continue; fd.path.clear(); }
+                        else if (!repoPath(fd.path)) continue;
+                        if (!plain(fd.name, 120, " ._-+()") || fd.name.startsWith(".") || fd.target.isEmpty()) continue;
                         if (fd.sha256.isNotEmpty() && !(fd.sha256.length() == 64 && fd.sha256.containsOnly("0123456789abcdef"))) fd.sha256.clear();
-                        if (fd.mode != "add" && fd.mode != "merge") fd.mode = "replace";
+                        if (fd.mode != "add" && fd.mode != "merge" && fd.mode != "unzip") fd.mode = "replace";
                         d.files.push_back(fd);
                     }
                 if (d.files.empty()) d.here = false;
@@ -299,7 +301,16 @@ Remote Catalog::fetch(const ItemDef& it, const std::map<juce::String, KnownTool>
     if (it.source == "files") {
         r.state = 1;
         r.version = "r" + juce::String(it.rev);
-        for (auto& f : it.files) r.size += f.size;
+        // files on Bernd's server: what the server says about them now (ADA notices when he replaces one there)
+        juce::StringArray stamps;
+        for (auto& f : it.files) {
+            if (f.url.isEmpty()) { r.size += f.size; continue; }
+            const Probe p = probe(f.url, 8000, cancelled);
+            if (!p.ok) { r.state = 2; r.error = p.error.contains("web page") ? p.error : "a file on the server can't be reached"; return r; }
+            stamps.add(f.name + "=" + p.stamp);
+            if (p.size > 0) r.size += p.size;
+        }
+        r.stamp = stamps.joinIntoString("|");
         return r;
     }
     if (it.source == "url") {
