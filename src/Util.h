@@ -1,16 +1,16 @@
 #pragma once
-// Small helpers used all over ADA: version numbers, checks for text that comes from the network, quoting for the one
-// shell script ADA writes on the Mac, ADA's settings file and its log.
+// Small helpers used all over Assembler: version numbers, checks for text that comes from the network, quoting for the one
+// shell script Assembler writes on the Mac, Assembler's settings file and its log.
 #include <juce_core/juce_core.h>
 #include <juce_data_structures/juce_data_structures.h>
 #include <vector>
 
 namespace ada {
 
-// Where ADA's data lives: manifest.json, the icons and Bernd's own files, all in the Ada repository on GitHub.
+// Where Assembler's data lives: manifest.json, the icons and Bernd's own files, all in the Assembler repository on GitHub.
 // (The repository must be public: the app reads it without a login.)
-constexpr const char* kRepo = "dmajorsound/Ada";
-constexpr const char* kRaw = "https://raw.githubusercontent.com/dmajorsound/Ada/main/";
+constexpr const char* kRepo = "dmajorsound/Assembler";
+constexpr const char* kRaw = "https://raw.githubusercontent.com/dmajorsound/Assembler/main/";
 
 // "v1.3.5", "0.52-beta", "1.4.0" -> {1, 3, 5}: the numbers of a version, at least three
 std::vector<int> versionParts(const juce::String& v);
@@ -36,10 +36,10 @@ bool repoPath(const juce::String& p);
 // quoting for /bin/sh: 'it'\''s' - safe for any text
 juce::String shellQuote(const juce::String& s);
 
-// ADA's small settings file (look, formats, extras, what ADA installed)
+// Assembler's small settings file (look, formats, extras, what Assembler installed)
 juce::PropertiesFile& settings();
 
-// the log: Library/Logs/ADA/ADA.log on the Mac, %APPDATA%\ADA\ADA.log on Windows
+// the log: Library/Logs/Assembler/Assembler.log on the Mac, %APPDATA%\Assembler\Assembler.log on Windows
 juce::File logFile();
 void logLine(const juce::String& s);
 juce::String logPlace();   // the log's place as students read it
@@ -47,7 +47,7 @@ juce::String logPlace();   // the log's place as students read it
 // "~/..." -> the home folder, "%APPDATA%\..." -> the roaming application data folder
 juce::File expandPath(const juce::String& p);
 
-// ADA's cache folder (downloads, the last manifest)
+// Assembler's cache folder (downloads, the last manifest)
 juce::File cacheFolder();
 
 } // namespace ada

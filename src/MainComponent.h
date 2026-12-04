@@ -1,8 +1,8 @@
 #pragma once
-// ADA's one window: Bernd's message, the items in their sections (Plug-ins, Apps and extensions, REAPER setup) with
-// what's new and what's missing, the plug-in formats, the extras, the Install button and the footer. Everything is drawn
-// here (no stock widgets), so it looks the same on macOS and Windows. A long list scrolls between the header and the
-// Install button.
+// Assembler's one window (landscape, resizable). Left: the items as cards, in categories, with a search field in the header.
+// Right: a 320 px panel that does the talking: what will happen (Selected / Update all / Install all / Uninstall), the
+// plug-in formats and extras, the step-by-step guidance during and after a run. Footer: version, Assembler's own update note.
+// Everything is drawn here (no stock widgets except the search field), so it looks the same on macOS and Windows.
 #include "Manifest.h"
 #include "Installed.h"
 #include "Runner.h"
@@ -11,103 +11,145 @@
 
 namespace ada {
 
-class MainComponent : public juce::Component, private juce::Timer, private juce::DarkModeSettingListener {
+class MainComponent : public juce::Component, private juce::Timer, private juce::DarkModeSettingListener,
+                      private juce::TextEditor::Listener {
 public:
     explicit MainComponent(bool offline = false);
     ~MainComponent() override;
     void paint(juce::Graphics& g) override;
-    void resized() override {}
+    void resized() override;
     void mouseMove(const juce::MouseEvent& e) override;
     void mouseExit(const juce::MouseEvent& e) override;
     void mouseUp(const juce::MouseEvent& e) override;
     void mouseWheelMove(const juce::MouseEvent& e, const juce::MouseWheelDetails& w) override;
+    bool keyPressed(const juce::KeyPress& k) override;
     bool isBusy() const { return runner.isRunning(); }
     void cancelRun() { runner.cancel(); }
     std::function<void()> onQuitForUpdate;
 
+    static constexpr int kDefaultW = 1160, kDefaultH = 732, kMinW = 960, kMinH = 672, kMaxW = 1700, kMaxH = 1072;
+
+    enum Mode { picking, confirm, running, after, finished };
+    enum Scope { selScope, updScope, allScope, rmScope };
+
     // (the Linux snapshot test: shows a made-up state without asking GitHub)
-    void setTestState(const Catalog::Snapshot& s, const std::map<juce::String, InstalledInfo>& inst,
-                      int mode, const std::map<juce::String, ItemStatus>& run, const juce::String& runLine, int maxHeight = 0);
-    int contentHeight() const { return contentH; }
+    void setTestState(const Catalog::Snapshot& s, const std::map<juce::String, InstalledInfo>& inst, Mode m, Scope sc,
+                      const std::map<juce::String, ItemStatus>& run, const std::vector<juce::String>& queue, bool uninstall,
+                      const juce::String& query, const std::set<juce::String>& ticks);
 
 private:
-    enum Mode { picking, running, finished };
-    enum Kind { none, row, qicon, refresh, chip, extra, button, updateNote, site, bannerUpdate, bannerLater, bannerNotes };
-    struct Hit { juce::Rectangle<int> r; Kind kind; int index; bool scrolls; };
+    enum Kind { none, card, qicon, refresh, searchClear, scopeBtn, chip, extra, goBtn, backBtn, stepBtn, openGuide, showFiles,
+                updNote, site, barGo, barLater, barNotes };
+    struct Hit { juce::Rectangle<int> r; Kind kind; int index; int region; };   // region: 0 fixed, 1 cards (scroll), 2 side list (scroll)
 
     void timerCallback() override;
-    void darkModeSettingChanged() override { repaint(); }
+    void darkModeSettingChanged() override { applyLook(); repaint(); }
+    void textEditorTextChanged(juce::TextEditor&) override { mainScrollY = 0; relayout(); }
+    void textEditorEscapeKeyPressed(juce::TextEditor&) override { searchBox.setText({}, true); }
+    void applyLook();
     void catalogChanged();
-    void detect();                                  // what is installed (background)
+    void detect();
     void recomputeDefaults();
     void relayout();
-    void layout();                                  // fills hits, content height and window height
+    void layout();
     const Hit* hitAt(juce::Point<int> p) const;
-    juce::Rectangle<int> onScreen(const Hit& h) const;   // a hit in window coordinates
-    juce::String hintFor(const Hit& h) const;
+    juce::Rectangle<int> onScreen(const Hit& h) const;
 
-    // the items shown, in their sections
+    // geometry
+    juce::Rectangle<int> mainRect() const;
+    juce::Rectangle<int> sideRect() const;
+    juce::Rectangle<int> searchRect() const;
+    juce::Rectangle<int> refreshRect() const;
+
+    // the items, in categories
     struct Section { juce::String title; std::vector<int> items; };   // items: index into snap.manifest.items
-    std::vector<Section> sections() const;
-    std::vector<int> shownItems() const;
+    std::vector<Section> sections(bool filtered) const;
+    bool matchesQuery(const ItemDef& it) const;
+    std::vector<int> allItems() const;
 
-    // what a row shows
-    struct RowState { juce::String top, here, status; juce::Colour statusColour, hereColour; bool dot = false, arrow = false, check = false;
-                      juce::String from, to; bool selectable = false, needed = false; };
+    struct RowState { juce::String top, here, status; juce::Colour statusColour; bool dot = false, check = false, selectable = false, needed = false; };
     RowState rowState(const ItemDef& it) const;
     const Remote* remoteOf(const ItemDef& it) const;
-    juce::StringArray formatsHere() const;
-    bool anyFiles() const;                          // REAPER setup items shown
-    bool anyChips() const;                          // plug-ins whose formats can be picked
-    int pickedCount() const;
+    bool isInstalled(const ItemDef& it) const;
+    bool eligible(const ItemDef& it) const;
+    bool isTicked(const ItemDef& it) const;
+    std::vector<int> picked() const;
     juce::int64 pickedBytes() const;
-    Plan makePlan() const;
-    void startInstall();
-    void tickEverythingNeeded();
-    void toggleRow(int index);
-    void showRowMenu(int index);
+    juce::StringArray formatsHere() const;
+    bool anyFiles() const;
+    bool anyChips() const;
+    juce::String beforeText(const ItemDef& it) const;
+    juce::String removeText(const ItemDef& it) const;
+    void setScope(Scope s);
+    void toggleCard(int index);
+    void showCardMenu(int index);
     void openUrl(const juce::String& u) const;
     void showNotes();
+    void showUpdateMenu();
+
+    // runs
+    Plan makePlan(bool uninstall) const;
+    void startRun(bool uninstall);
+    void runFinished();
+    int currentQueueIndex() const;
 
     // drawing
     void paintHeader(juce::Graphics& g);
-    void paintContent(juce::Graphics& g);
-    void paintRow(juce::Graphics& g, int index, juce::Rectangle<int> r);
-    void paintCheckbox(juce::Graphics& g, juce::Rectangle<float> r, bool on, bool enabled);
-    void paintActionBar(juce::Graphics& g, int y);
-    void paintFooter(juce::Graphics& g, juce::Rectangle<int> r);
-    void paintOverview(juce::Graphics& g, int y);
-    void paintBanner(juce::Graphics& g, juce::Rectangle<int> r);
+    void paintCards(juce::Graphics& g);
+    void paintCard(juce::Graphics& g, int index, juce::Rectangle<float> r);
+    void paintBar(juce::Graphics& g, juce::Rectangle<int> r);
+    void paintSide(juce::Graphics& g);
+    void sideContent(juce::Graphics* g);          // g == nullptr: only fills hits (layout); else draws
+    void paintFooter(juce::Graphics& g);
+    void paintThumb(juce::Graphics& g, const ItemDef& it, juce::Rectangle<float> r, float radius);
+    void paintCheckbox(juce::Graphics& g, juce::Rectangle<float> r, bool on, bool enabled, bool danger);
 
-    // the big message under the header: Bernd's message (from the manifest), or a newer ADA
-    enum BannerKind { noBanner, bernd, selfUpdate };
-    BannerKind banner() const;
+    enum BarKind { noBar, bernd, selfBar };
+    BarKind barKind() const;
+    struct BarSpec { juce::String bold, rest, goLabel; bool go = false, later = false, notes = false, progress = false, indeterminate = false; double prog = 0.0; };
+    BarSpec barSpec() const;
 
     bool offline;
     Catalog::Snapshot snap;
     std::map<juce::String, InstalledInfo> installed;
     bool detecting = true;
-    std::map<juce::String, bool> ticked;            // item id -> picked
-    std::set<juce::String> touched;                 // rows the user changed (refresh keeps them)
-    std::set<juce::String> formats;                 // picked formats
-    std::map<juce::String, bool> extrasOn;          // "backup", "keepkeys"
+    std::map<juce::String, bool> ticked, rmTicked;
+    std::set<juce::String> touched;
+    std::set<juce::String> formats;
+    std::map<juce::String, bool> extrasOn;
     Mode mode = picking;
+    Scope scope = selScope;
     std::map<juce::String, ItemStatus> runStatus;
-    juce::String runLine, doneLine;
+    std::vector<juce::String> runQueue;
+    bool runUninstall = false;
+    juce::String runLine;
+    std::map<juce::String, bool> doneKeys;
+    bool foundKilohearts = false;
     bool testMode = false;
-    bool messageLater = false, selfLater = false;   // "Later" on the big message (until ADA starts again)
+    bool messageLater = false, selfLater = false;
 
+    juce::TextEditor searchBox;
     std::vector<Hit> hits;
-    int contentH = 0, viewH = 0, scrollY = 0, maxH = 0;
+    std::vector<juce::String> stepKeys;          // the steps in the "after" panel (a hit's index points here)
+    float u = 1.0f;
+    int mainScrollY = 0, mainContentH = 0, sideScrollY = 0, sideContentH = 0;
+    juce::Rectangle<int> sideList;               // the scrolling part of the side panel (window coordinates)
     int hoverIndex = -1;
     Kind hoverKind = none;
     bool blinkOn = true;
-    int blinkTicks = 0;
+    int blinkTicks = 0, watchTicks = 0;
+
+    struct Box { int item; juce::Rectangle<float> r; };
+    std::vector<Box> boxes;                      // cards, in content coordinates
+    struct CatHead { juce::String title; juce::Rectangle<int> r; };
+    std::vector<CatHead> heads;
+    juce::Rectangle<int> barBox;                 // the green bar, content coordinates (empty = none)
 
     std::unique_ptr<Catalog> catalog;
     Runner runner;
     std::unique_ptr<SelfUpdate> self;
     std::unique_ptr<juce::Thread> detector;
+    std::unique_ptr<juce::FileChooser> chooser;
     JUCE_DECLARE_WEAK_REFERENCEABLE(MainComponent)
 };
 

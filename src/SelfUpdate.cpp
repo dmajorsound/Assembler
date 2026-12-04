@@ -5,20 +5,20 @@
 
 namespace ada {
 
-static const char* kApi = "https://api.github.com/repos/dmajorsound/Ada/releases?per_page=1";
+static const char* kApi = "https://api.github.com/repos/dmajorsound/Assembler/releases?per_page=1";
 
-// ADA's own installer among the release's files: ADA_<version>_mac.dmg or ADA_<version>_win64.exe
+// Assembler's own installer among the release's files: Assembler_<version>_mac.dmg or Assembler_<version>_win64.exe
 static bool ownInstaller(const juce::String& url) {
-    if (!url.startsWith("https://github.com/dmajorsound/Ada/releases/download/") || !httpsUrl(url)) return false;
+    if (!url.startsWith("https://github.com/dmajorsound/Assembler/releases/download/") || !httpsUrl(url)) return false;
     const juce::String n = url.fromLastOccurrenceOf("/", false, false).toLowerCase();
 #if JUCE_WINDOWS
-    return n.startsWith("ada_") && n.endsWith("win64.exe");
+    return n.startsWith("assembler_") && n.endsWith("win64.exe");
 #else
-    return n.startsWith("ada_") && n.endsWith("mac.dmg");
+    return n.startsWith("assembler_") && n.endsWith("mac.dmg");
 #endif
 }
 
-SelfUpdate::SelfUpdate() : juce::Thread("ADA self update") {
+SelfUpdate::SelfUpdate() : juce::Thread("Assembler self update") {
 #if JUCE_LINUX
     // test hook (Linux builds are not shipped): pretend that this release is out
     if (const char* t = std::getenv("ADA_TEST_UPDATE")) { tg = t; st = newerOut; return; }
@@ -31,6 +31,7 @@ juce::String SelfUpdate::tag() const { std::lock_guard<std::mutex> l(mu); return
 juce::String SelfUpdate::page() const { std::lock_guard<std::mutex> l(mu); return pg; }
 double SelfUpdate::progress() const { std::lock_guard<std::mutex> l(mu); return prog; }
 juce::String SelfUpdate::error() const { std::lock_guard<std::mutex> l(mu); return err; }
+juce::File SelfUpdate::downloadedFile() const { std::lock_guard<std::mutex> l(mu); return got; }
 
 void SelfUpdate::handleAsyncUpdate() {
     if (onChange) onChange();
@@ -40,11 +41,23 @@ void SelfUpdate::handleAsyncUpdate() {
 
 void SelfUpdate::install() {
     const State s = st.load();
-    if (s != newerOut && s != failed) return;
+    if (s != newerOut && s != failed && s != downloaded) return;
     juce::String a, p; { std::lock_guard<std::mutex> l(mu); a = asset; p = pg; }
-    if (a.isEmpty()) { if (httpsUrl(p)) juce::URL(p).launchInDefaultBrowser(); return; }   // no installer for this system
+    if (a.isEmpty() && s != downloaded) { if (httpsUrl(p)) juce::URL(p).launchInDefaultBrowser(); return; }   // no installer for this system
     stopThread(2000);
-    { std::lock_guard<std::mutex> l(mu); wantInstall = true; prog = 0.0; err.clear(); }
+    { std::lock_guard<std::mutex> l(mu); wantInstall = true; onlyDownload = false; prog = 0.0; err.clear(); }
+    st = s == downloaded ? installing : downloading;
+    triggerAsyncUpdate();
+    startThread(juce::Thread::Priority::normal);
+}
+
+void SelfUpdate::downloadOnly(const juce::File& folder) {
+    const State s = st.load();
+    if (s != newerOut && s != failed) return;
+    juce::String a; { std::lock_guard<std::mutex> l(mu); a = asset; }
+    if (a.isEmpty()) return;
+    stopThread(2000);
+    { std::lock_guard<std::mutex> l(mu); wantInstall = true; onlyDownload = true; onlyFolder = folder; prog = 0.0; err.clear(); }
     st = downloading;
     triggerAsyncUpdate();
     startThread(juce::Thread::Priority::normal);
@@ -56,14 +69,14 @@ void SelfUpdate::run() {
     triggerAsyncUpdate();
 }
 
-// the newest ADA release: accepted only with a plain tag newer than this ADA and our own page and installer
+// the newest Assembler release: accepted only with a plain tag newer than this Assembler and our own page and installer
 void SelfUpdate::check() {
     juce::String body; int status = 0;
     if (!httpGet(kApi, body, status, 5000, [this] { return threadShouldExit(); })) { st = upToDate; return; }
     const juce::var v = juce::JSON::parse(body);
     const juce::var first = v.isArray() && v.size() > 0 ? v[0] : juce::var();
     const juce::String t = first["tag_name"].toString(), p = first["html_url"].toString();
-    if (!plainTag(t) || !p.startsWith("https://github.com/dmajorsound/Ada/") || !newer(t, ADA_VERSION_FULL)) { st = upToDate; return; }
+    if (!plainTag(t) || !p.startsWith("https://github.com/dmajorsound/Assembler/") || !newer(t, ADA_VERSION_FULL)) { st = upToDate; return; }
     juce::String a;
     if (auto* files = first["assets"].getArray())
         for (auto& f : *files) {
@@ -76,18 +89,23 @@ void SelfUpdate::check() {
 
 void SelfUpdate::apply() {
     const juce::File dir = cacheFolder().getChildFile("self");
-    dir.deleteRecursively();
-    dir.createDirectory();
-    juce::String url; { std::lock_guard<std::mutex> l(mu); url = asset; }
-    const juce::File file = dir.getChildFile(url.endsWithIgnoreCase(".exe") ? "ADA-setup.exe" : "ADA.dmg");
-    juce::String e;
-    const bool ok = download(url, file, [this](double p) { { std::lock_guard<std::mutex> l(mu); prog = p; } triggerAsyncUpdate(); },
-                             [this] { return threadShouldExit(); }, e);
-    if (!ok) { std::lock_guard<std::mutex> l(mu); err = e; st = failed; return; }
+    juce::String url; bool only; juce::File folder, have;
+    { std::lock_guard<std::mutex> l(mu); url = asset; only = onlyDownload; folder = onlyFolder; have = got; }
+    juce::File file = dir.getChildFile(url.endsWithIgnoreCase(".exe") ? "Assembler-setup.exe" : "Assembler.dmg");
+    if (!only && have.existsAsFile()) file = have;   // downloaded earlier: only put it in place
+    else {
+        if (only && folder.isDirectory()) file = folder.getChildFile(url.fromLastOccurrenceOf("/", false, false));
+        else { dir.deleteRecursively(); dir.createDirectory(); }
+        juce::String e;
+        const bool ok = download(url, file, [this](double p) { { std::lock_guard<std::mutex> l(mu); prog = p; } triggerAsyncUpdate(); },
+                                 [this] { return threadShouldExit(); }, e);
+        if (!ok) { std::lock_guard<std::mutex> l(mu); err = e; st = failed; return; }
+        if (only) { { std::lock_guard<std::mutex> l(mu); got = file; onlyDownload = false; wantInstall = false; } st = downloaded; return; }
+    }
     st = installing;
     triggerAsyncUpdate();
 #if JUCE_MAC
-    // mount, copy the new ADA.app next to this one, swap them, start the new one
+    // mount, copy the new Assembler.app next to this one, swap them, start the new one
     const juce::File mount = dir.getChildFile("mnt");
     mount.createDirectory();
     juce::ChildProcess att;
@@ -95,9 +113,9 @@ void SelfUpdate::apply() {
                                        mount.getFullPathName(), file.getFullPathName() }, 0) || !att.waitForProcessToFinish(60000)) {
         std::lock_guard<std::mutex> l(mu); err = "the download couldn't be opened"; st = failed; return;
     }
-    const juce::File fresh = mount.getChildFile("ADA.app");
+    const juce::File fresh = mount.getChildFile("Assembler.app");
     const juce::File me = juce::File::getSpecialLocation(juce::File::currentApplicationFile);
-    const juce::File staged = me.getSiblingFile("ADA.app.new"), old = dir.getChildFile("ADA-old.app");
+    const juce::File staged = me.getSiblingFile("Assembler.app.new"), old = dir.getChildFile("Assembler-old.app");
     bool swapped = false;
     if (fresh.isDirectory() && me.getFileExtension() == ".app" && me.getParentDirectory().hasWriteAccess()) {
         staged.deleteRecursively();
@@ -115,16 +133,16 @@ void SelfUpdate::apply() {
     juce::ChildProcess det;
     if (det.start(juce::StringArray { "/usr/bin/hdiutil", "detach", "-quiet", mount.getFullPathName() }, 0)) det.waitForProcessToFinish(30000);
     if (!swapped) {
-        // the folder isn't writable (or something went wrong): the disk image opens, the student drags ADA over
+        // the folder isn't writable (or something went wrong): the disk image opens, the student drags Assembler over
         juce::ChildProcess op;
         if (op.start(juce::StringArray { "/usr/bin/open", file.getFullPathName() }, 0)) op.waitForProcessToFinish(10000);
-        std::lock_guard<std::mutex> l(mu); err = "drag the new ADA into Applications"; st = failed; return;
+        std::lock_guard<std::mutex> l(mu); err = "drag the new Assembler into Applications"; st = failed; return;
     }
     juce::ChildProcess op;
     op.start(juce::StringArray { "/usr/bin/open", "-n", me.getFullPathName() }, 0);
     { std::lock_guard<std::mutex> l(mu); quitNow = true; }
 #elif JUCE_WINDOWS
-    // the new setup: quiet, it closes nothing but this ADA (which quits now) and starts ADA again when it's done
+    // the new setup: quiet, it closes nothing but this Assembler (which quits now) and starts Assembler again when it's done
     if (!file.startAsProcess("/SILENT /SUPPRESSMSGBOXES /NORESTART /SP-")) {
         std::lock_guard<std::mutex> l(mu); err = "the setup couldn't be started"; st = failed; return;
     }

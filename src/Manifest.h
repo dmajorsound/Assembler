@@ -1,7 +1,7 @@
 #pragma once
-// What ADA offers: manifest.json from the Ada repository (written by the admin page), read on every start - the copy from
-// the last start, or the built-in one, when GitHub can't be reached. For every item ADA then finds out what is newest:
-//   a pasted link      ADA asks the server about the file behind the link (or takes the version Bernd typed)
+// What Assembler offers: manifest.json from the Assembler repository (written by the admin page), read on every start - the copy from
+// the last start, or the built-in one, when GitHub can't be reached. For every item Assembler then finds out what is newest:
+//   a pasted link      Assembler asks the server about the file behind the link (or takes the version Bernd typed)
 //   a GitHub release   the newest release and its installer for this system
 //   Bernd's own files  the revision number in the manifest
 // Loads in the background; the window is told (onChange, on the message thread) whenever something arrived.
@@ -20,7 +20,7 @@ struct FileDef {
     juce::int64 size = 0;
 };
 
-// How Collector drives one of the dmajorsound installers (from Collector's tools.json): with it, ADA installs
+// How Collector drives one of the dmajorsound installers (from Collector's tools.json): with it, Assembler installs
 // Ahh!, Alfred, Binocular and OLAAF exactly like Collector does - only the picked plug-in formats, the right package.
 struct KnownTool {
     juce::String repo;                    // GitHub repository name, e.g. "Ahhh"
@@ -43,7 +43,7 @@ struct ItemDef {
     juce::StringArray formats;            // plug-ins: the formats it offers ("vst3", "au", "clap")
 
     juce::String source;                  // url | github | files
-    juce::String detect;                  // url: auto (ADA watches the link) | manual (Bernd types the version)
+    juce::String detect;                  // url: auto (Assembler watches the link) | manual (Bernd types the version)
     juce::String version;                 // url + manual: the version Bernd typed
     juce::String link;                    // url: this system's download link
     juce::String repo;                    // github: "owner/name"

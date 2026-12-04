@@ -39,7 +39,7 @@ juce::String extensionName(const PlanItem& it) {
     return "reaper_" + it.item.id.replaceCharacter('-', '_') + ext;
 }
 
-Runner::Runner() : juce::Thread("ADA runner") {}
+Runner::Runner() : juce::Thread("Assembler runner") {}
 Runner::~Runner() { stopRequested = true; cancelPendingUpdate(); stopThread(60000); }
 
 void Runner::start(const Plan& p) {
@@ -89,13 +89,29 @@ void Runner::run() {
         set("backup", ItemStatus::installing, 1.0);
         juce::String err;
         const juce::File zip = backupReaperSettings(err);
-        if (zip.existsAsFile()) set("backup", ItemStatus::done, 1.0, "Saved in Documents/ADA Backups");
+        if (zip.existsAsFile()) set("backup", ItemStatus::done, 1.0, "Saved in Documents/Assembler Backups");
         else if (err == "nothing to back up" || err.startsWith("REAPER's folder")) set("backup", ItemStatus::done, 1.0, "Nothing to back up yet");
         else {
             // without a backup, Bernd's files don't go in: the student's settings stay as they are
             set("backup", ItemStatus::failed, 0, "The backup didn't work: " + err);
             for (auto& it : plan.items) if (it.item.isFiles()) set(it.item.id, ItemStatus::cancelled, 0, "Not copied: the backup didn't work");
         }
+    }
+
+    if (plan.uninstall) {
+        // taking things off: no downloads, one item after the other, everything of the student's own stays
+        const int total = (int)plan.items.size();
+        for (int i = 0; i < total; i++) {
+            auto& it = plan.items[(size_t)i];
+            if (get(it.item.id).phase == ItemStatus::cancelled) continue;
+            if (stopRequested.load()) { set(it.item.id, ItemStatus::cancelled); continue; }
+            { std::lock_guard<std::mutex> l(mu); cur = juce::String(i + 1) + " of " + juce::String(total) + dotSep + it.item.name; }
+            uninstallItem(it);
+        }
+        { std::lock_guard<std::mutex> l(mu); cur.clear(); }
+        running = false;
+        triggerAsyncUpdate();
+        return;
     }
 
     // 2. downloads, one after the other (their progress shows in the rows)
@@ -110,7 +126,7 @@ void Runner::run() {
         if (fetchItem(it, dir)) ready.push_back(&it);
     }
 
-    // 3. what ADA copies itself: Bernd's files, REAPER extensions
+    // 3. what Assembler copies itself: Bernd's files, REAPER extensions
     std::vector<PlanItem*> installers;
     for (auto* it : ready) {
         if (stopRequested.load()) { set(it->item.id, ItemStatus::cancelled); continue; }
@@ -133,7 +149,11 @@ void Runner::run() {
     for (auto& it : plan.items)
         if (get(it.item.id).phase == ItemStatus::done && !it.item.isFiles()) remember(it);
 
-    dir.deleteRecursively();
+    // when something failed the downloads stay (for support); the next run clears the folder
+    bool anyFailed = false;
+    for (auto& it : plan.items) if (get(it.item.id).phase == ItemStatus::failed) anyFailed = true;
+    if (anyFailed) logLine("kept the work folder for support: " + dir.getFullPathName());
+    else dir.deleteRecursively();
     { std::lock_guard<std::mutex> l(mu); cur.clear(); }
     running = false;
     triggerAsyncUpdate();
@@ -151,7 +171,7 @@ bool Runner::fetchItem(PlanItem& it, const juce::File& dir) {
     const auto cancelled = [this] { return stopRequested.load() || threadShouldExit(); };
     set(id, ItemStatus::downloading, 0.0);
     if (it.item.isFiles()) {
-        // Bernd's files from the Ada repository, checked against the checksum the admin page wrote
+        // Bernd's files from the Assembler repository, checked against the checksum the admin page wrote
         juce::int64 total = 0, done = 0;
         for (auto& f : it.item.files) total += juce::jmax((juce::int64)1, f.size);
         const juce::File sub = dir.getChildFile(id);
@@ -184,7 +204,7 @@ bool Runner::fetchItem(PlanItem& it, const juce::File& dir) {
         return true;
     }
     if (it.remote.asset.isEmpty()) { set(id, ItemStatus::failed, 0.0, "No download for this system"); return false; }
-    const juce::File target = dir.getChildFile(downloadName(it));   // (a name ADA chose: nothing from the network)
+    const juce::File target = dir.getChildFile(downloadName(it));   // (a name Assembler chose: nothing from the network)
     juce::String err, stamp;
     const bool ok = download(it.remote.asset, target,
                              [this, id](double p) { std::lock_guard<std::mutex> l(mu); st[id].progress = p; triggerAsyncUpdate(); },
@@ -199,6 +219,125 @@ bool Runner::fetchItem(PlanItem& it, const juce::File& dir) {
     return true;
 }
 
+// ---- taking things off this computer ---------------------------------------------------------------------------------------
+// Only paths that Assembler worked out itself are removed: the plug-in files of the known tools, the files Assembler copied
+// (its record), the app from the Applications folder, and what a package receipt lists (macOS).
+
+static bool safePathText(const juce::String& s) { return s.length() > 8 && !s.containsAnyOf("\"'\\$`;&|<>*?\n\r"); }
+
+static bool removeNow(const juce::File& f) {
+    if (!f.exists() && !f.isSymbolicLink()) return true;
+    return f.isDirectory() ? f.deleteRecursively() : f.deleteFile();
+}
+
+#if JUCE_MAC
+// one password for everything that sits in a folder the student can't write to
+static bool removeAsAdmin(const juce::StringArray& paths) {
+    if (paths.isEmpty()) return true;
+    juce::String cmd = "/bin/rm -rf";
+    for (auto& p : paths) { if (!safePathText(p) || !p.startsWith("/")) return false; cmd << " '" << p << "'"; }
+    juce::ChildProcess pr;
+    const juce::String script = "do shell script \"" + cmd + "\" with administrator privileges with prompt \"Assembler wants to remove what you picked.\"";
+    if (!pr.start(juce::StringArray { "/usr/bin/osascript", "-e", script }, juce::ChildProcess::wantStdOut | juce::ChildProcess::wantStdErr)) return false;
+    pr.readAllProcessOutput();
+    pr.waitForProcessToFinish(60000);
+    return pr.getExitCode() == 0;
+}
+
+// the plug-in bundles and apps a package put on the computer (top level only), from its receipt
+static juce::StringArray receiptBundles(const juce::String& pkgId) {
+    juce::StringArray out;
+    if (!plainId(pkgId.replaceCharacter('.', '-'))) return out;
+    juce::ChildProcess info;
+    juce::String loc = "/";
+    if (info.start(juce::StringArray { "/usr/sbin/pkgutil", "--pkg-info", pkgId }, juce::ChildProcess::wantStdOut)) {
+        for (auto& l : juce::StringArray::fromLines(info.readAllProcessOutput()))
+            if (l.startsWith("location:")) loc = "/" + l.fromFirstOccurrenceOf(":", false, false).trim();
+        info.waitForProcessToFinish(5000);
+    }
+    juce::ChildProcess files;
+    if (!files.start(juce::StringArray { "/usr/sbin/pkgutil", "--files", pkgId }, juce::ChildProcess::wantStdOut)) return out;
+    for (auto& l : juce::StringArray::fromLines(files.readAllProcessOutput())) {
+        const juce::String rel = l.trim();
+        if (rel.isEmpty() || rel.contains("/Contents/") || rel.containsChar('\n')) continue;
+        const bool top = rel.endsWith(".vst3") || rel.endsWith(".component") || rel.endsWith(".clap") || rel.endsWith(".app");
+        if (!top) continue;
+        const juce::File f = juce::File(loc).getChildFile(rel);
+        const juce::String p = f.getFullPathName();
+        if (p.startsWith("/Library/Audio/Plug-Ins/") || p.startsWith("/Applications/") || p.contains("/Library/Audio/Plug-Ins/")) out.addIfNotAlreadyThere(p);
+    }
+    files.waitForProcessToFinish(5000);
+    return out;
+}
+#endif
+
+void Runner::uninstallItem(PlanItem& it) {
+    const juce::String id = it.item.id;
+    set(id, ItemStatus::installing, 1.0);
+    { std::lock_guard<std::mutex> l(mu); cur = "Removing " + it.item.name + ellipsis; }
+    juce::Array<juce::File> targets;
+    const Record rec = readRecord(id);
+    if (it.isKnown) {
+        if (it.known.plugin) {
+            for (bool user : { true, false })
+                for (auto& [fmt, dir] : pluginFolders(user))
+                    if (it.known.formats.count(fmt)) targets.add(dir.getChildFile(it.known.bundle + pluginExtension(fmt)));
+        } else if (it.known.file.isNotEmpty()) targets.add(expandPath(it.known.file));
+    }
+    for (auto& f : rec.files) targets.addIfNotAlreadyThere(juce::File(f));
+    juce::StringArray adminPaths;
+#if JUCE_MAC
+    if (!it.isKnown && !it.item.isFiles() && it.item.detectId.isNotEmpty()) {
+        const bool looksLikeId = it.item.detectId.containsChar('.') && !it.item.detectId.endsWithIgnoreCase(".app") && !it.item.detectId.containsChar(' ');
+        if (looksLikeId) for (auto& p : receiptBundles(it.item.detectId)) targets.addIfNotAlreadyThere(juce::File(p));
+        else {
+            juce::String n = it.item.detectId; if (!n.endsWithIgnoreCase(".app")) n << ".app";
+            for (auto base : { juce::File("/Applications"), juce::File::getSpecialLocation(juce::File::userHomeDirectory).getChildFile("Applications") })
+                if (base.getChildFile(n).exists()) targets.addIfNotAlreadyThere(base.getChildFile(n));
+        }
+    }
+#endif
+    int removed = 0, left = 0;
+    for (auto& f : targets) {
+        if (!f.exists()) continue;
+        // apps go to the Trash (the student can still get them back), everything else is deleted
+        bool ok = f.hasFileExtension("app") ? f.moveToTrash() : removeNow(f);
+        if (!ok) ok = removeNow(f);
+        if (ok) { removed++; logLine(id + ": removed " + f.getFullPathName()); }
+        else { left++; adminPaths.add(f.getFullPathName()); }
+    }
+#if JUCE_MAC
+    if (!adminPaths.isEmpty()) {
+        if (removeAsAdmin(adminPaths)) { removed += adminPaths.size(); left = 0; }
+        else if (stopRequested.load()) { set(id, ItemStatus::cancelled); return; }
+    }
+#endif
+    // Bernd's shortcuts: the lines Assembler wrote come out of reaper-kb.ini again
+    if (!rec.kbLines.isEmpty()) {
+        const juce::File kb = reaperKb();
+        if (kb.existsAsFile()) {
+            juce::StringArray written;
+            kb.replaceWithText(mergeKeymap(kb.loadFileAsString(), {}, true, rec.kbLines, written), false, false, "\n");
+        }
+    }
+    if (left > 0) {
+#if JUCE_WINDOWS
+        set(id, ItemStatus::failed, 1.0, "Needs administrator rights. Remove it in Windows Settings, Apps.");
+#else
+        set(id, ItemStatus::failed, 1.0, "Some files couldn't be removed. Details are in the log.");
+#endif
+        return;
+    }
+    if (removed == 0 && !it.isKnown && it.item.detectId.isNotEmpty() && !it.item.isFiles()) {
+#if JUCE_WINDOWS
+        set(id, ItemStatus::failed, 1.0, "Remove it in Windows Settings, Apps.");
+        return;
+#endif
+    }
+    removeRecord(id);
+    set(id, ItemStatus::done, 1.0, removed > 0 ? juce::String("Removed") : juce::String("Nothing to remove"));
+}
+
 // ---- Bernd's files ----------------------------------------------------------------------------------------------------
 
 void Runner::installFiles(PlanItem& it, const juce::File& dir) {
@@ -210,7 +349,7 @@ void Runner::installFiles(PlanItem& it, const juce::File& dir) {
     next.rev = it.item.rev;
     next.version = "r" + juce::String(it.item.rev);
     next.kbLines = rec.kbLines;
-    next.stamp = it.remote.stamp;   // files on Bernd's server: what they were when ADA copied them
+    next.stamp = it.remote.stamp;   // files on Bernd's server: what they were when Assembler copied them
     const juce::File sub = dir.getChildFile(id);
     juce::String problem;
     int k = 0;
@@ -233,7 +372,7 @@ void Runner::installFiles(PlanItem& it, const juce::File& dir) {
         if (f.mode == "add" && dst.exists()) { next.files.add(dst.getFullPathName()); continue; }   // the student's copy stays
         // replace (and merge): the student's old file is kept next to it, when it was different
         if (dst.existsAsFile() && !dst.hasIdenticalContentTo(src) && !rec.files.contains(dst.getFullPathName())) {
-            const juce::File bak = dst.getSiblingFile(dst.getFileNameWithoutExtension() + " (before ADA " + juce::Time::getCurrentTime().formatted("%Y-%m-%d") + ")" + dst.getFileExtension());
+            const juce::File bak = dst.getSiblingFile(dst.getFileNameWithoutExtension() + " (before Assembler " + juce::Time::getCurrentTime().formatted("%Y-%m-%d") + ")" + dst.getFileExtension());
             if (!bak.exists()) dst.copyFileTo(bak);
         }
         if (!src.copyFileTo(dst)) { problem = f.name + ": can't be copied"; logLine(id + ": " + problem + " -> " + dst.getFullPathName()); continue; }
@@ -283,7 +422,7 @@ void Runner::remember(const PlanItem& it) {
     writeRecord(it.item.id, r);
 }
 
-// The status file the installer script (macOS) or the elevated copy of ADA (Windows) writes, one line per step:
+// The status file the installer script (macOS) or the elevated copy of Assembler (Windows) writes, one line per step:
 //   start <id> | ok <id> | fail <id> <reason>
 void Runner::readStatusFile(const juce::File& f, const std::vector<PlanItem*>& items) {
     for (auto& line : juce::StringArray::fromLines(f.loadFileAsString())) {
@@ -342,7 +481,7 @@ static const char* kInstallFrom =
 juce::String macInstallScript(const std::vector<PlanItem*>& items, const juce::File& dir, const juce::File& status, const juce::File& log) {
     juce::String sh;
     sh << "#!/bin/sh\n"
-       << "# Written by ADA (HTL Spengergasse): installs what you picked, one after the other.\n"
+       << "# Written by Assembler (HTL Spengergasse): installs what you picked, one after the other.\n"
        << "# Runs once, with administrator rights, then this folder is deleted.\n"
        << "S=" << shellQuote(status.getFullPathName()) << "\n"
        << "L=" << shellQuote(log.getFullPathName()) << "\n"
@@ -414,14 +553,14 @@ void Runner::installAll(const std::vector<PlanItem*>& items, const juce::File& d
     status.replaceWithText({});
     const juce::File log = logFile();
     log.getParentDirectory().createDirectory();
-    // Everything in the script that isn't ADA's own text is quoted (shellQuote) and was checked before:
-    // ids (a-z, 0-9, dash), package names of the dmajorsound tools, ADA's own file paths.
+    // Everything in the script that isn't Assembler's own text is quoted (shellQuote) and was checked before:
+    // ids (a-z, 0-9, dash), package names of the dmajorsound tools, Assembler's own file paths.
     const juce::String sh = macInstallScript(items, dir, status, log);
-    if (!script.replaceWithText(sh, false, false, "\n")) { for (auto* it : items) set(it->item.id, ItemStatus::failed, 0, "ADA can't write to its cache folder"); return; }
+    if (!script.replaceWithText(sh, false, false, "\n")) { for (auto* it : items) set(it->item.id, ItemStatus::failed, 0, "Assembler can't write to its cache folder"); return; }
     logLine("install script: " + script.getFullPathName());
     const juce::String path = script.getFullPathName().replace("\\", "\\\\").replace("\"", "\\\"");
     const juce::String as = "do shell script \"/bin/sh \" & quoted form of \"" + path + "\" with administrator privileges "
-                            "with prompt \"ADA wants to install what you picked. Quit your DAW first.\"";
+                            "with prompt \"Assembler wants to install what you picked. Quit your DAW first.\"";
     juce::ChildProcess p;
     if (!p.start(juce::StringArray { "/usr/bin/osascript", "-e", as }, juce::ChildProcess::wantStdErr | juce::ChildProcess::wantStdOut)) {
         for (auto* it : items) set(it->item.id, ItemStatus::failed, 0, "The installer couldn't be started");
@@ -448,7 +587,7 @@ void Runner::installAll(const std::vector<PlanItem*>& items, const juce::File& d
 }
 
 #elif JUCE_WINDOWS
-// ---- Windows: the setups; those that need administrator rights through one elevated copy of ADA ----------------------
+// ---- Windows: the setups; those that need administrator rights through one elevated copy of Assembler ----------------------
 static juce::StringArray setupArgs(const PlanItem& it) {
     juce::StringArray a;
     if (it.isKnown) {
@@ -540,7 +679,7 @@ void Runner::installAll(const std::vector<PlanItem*>& items, const juce::File& d
         } else refused = GetLastError() == ERROR_CANCELLED;
         readStatusFile(status, items);
     }
-    // setups without administrator rights: ADA runs them itself
+    // setups without administrator rights: Assembler runs them itself
     for (auto& [it, setup] : mine) {
         if (stopRequested.load()) { set(it->item.id, ItemStatus::cancelled); continue; }
         set(it->item.id, ItemStatus::installing, 1.0);
@@ -562,7 +701,7 @@ int Runner::runElevatedJobs(const juce::File& jobFile) {
     const juce::var root = juce::JSON::parse(jobFile.loadFileAsString());
     const juce::File status(root["status"].toString());
     const juce::File folder = jobFile.getParentDirectory();
-    // only what ADA itself put there: the status file and setups inside the job file's folder
+    // only what Assembler itself put there: the status file and setups inside the job file's folder
     if (status.getParentDirectory() != folder || folder.getFileName() != "run") return 2;
     const auto step = [&status](const juce::String& s) { status.appendText(s + "\n"); };
     if (auto* jobs = root["jobs"].getArray())

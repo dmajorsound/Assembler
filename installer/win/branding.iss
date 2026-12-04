@@ -1,5 +1,5 @@
 // Shared by installer and uninstaller: white pages, and a welcome page laid out like the Mac
-// installer - the ADA icon in the middle, the HTL Spengergasse logo small in the top right corner.
+// installer - the Assembler icon in the middle, the HTL Spengergasse logo small in the top right corner.
 
 function HiDpi(): Boolean;
 begin

@@ -18,7 +18,7 @@ static juce::String str(const juce::var& v, const char* key) { return v[key].toS
 static bool flag(const juce::var& v, const char* key, bool def) { return v.hasProperty(key) ? (bool)v[key] : def; }
 
 // ---- manifest.json --------------------------------------------------------------------------------------------------
-// Every text is checked: it ends up in the window, in file names and - on the Mac - in the one shell script ADA runs
+// Every text is checked: it ends up in the window, in file names and - on the Mac - in the one shell script Assembler runs
 // with administrator rights. What doesn't pass is left out.
 
 static bool knownType(const juce::String& t) {
@@ -201,11 +201,17 @@ bool Catalog::assetFits(const juce::String& url, const ItemDef& it, bool known) 
 
 // ---- loading --------------------------------------------------------------------------------------------------------
 
-static juce::Image builtInIcon(const juce::String& id) {
-    int size = 0;
-    const juce::String res = id + "_png";
-    if (auto* data = AdaData::getNamedResource(res.toRawUTF8(), size))
-        return juce::ImageFileFormat::loadFrom(data, (size_t)size);
+static juce::Image builtInIcon(const ItemDef& d) {
+    // built in: by the item's id (the four dmajorsound tools), or by the file name of its thumbnail ("icons/reaperblue.png")
+    juce::StringArray names;
+    names.add(d.id);
+    if (d.iconPath.isNotEmpty()) names.add(juce::File::createFileWithoutCheckingPath("/" + d.iconPath).getFileNameWithoutExtension());
+    for (auto& n : names) {
+        int size = 0;
+        const juce::String res = n.retainCharacters("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_") + "_png";
+        if (auto* data = AdaData::getNamedResource(res.toRawUTF8(), size))
+            return juce::ImageFileFormat::loadFrom(data, (size_t)size);
+    }
     return {};
 }
 
@@ -220,7 +226,7 @@ static void linkKnown(Manifest& m, const std::map<juce::String, KnownTool>& know
     }
 }
 
-Catalog::Catalog() : juce::Thread("ADA catalog") {
+Catalog::Catalog() : juce::Thread("Assembler catalog") {
     // the list from last time (or the built-in one) first, so the window is never empty
     parseKnown(juce::String::fromUTF8(AdaData::collector_tools_json, AdaData::collector_tools_jsonSize), s.known);
     Manifest m;
@@ -229,7 +235,7 @@ Catalog::Catalog() : juce::Thread("ADA catalog") {
         parse(juce::String::fromUTF8(AdaData::manifest_builtin_json, AdaData::manifest_builtin_jsonSize), m);
     linkKnown(m, s.known);
     s.manifest = m;
-    for (auto& d : m.items) if (auto img = builtInIcon(d.id); img.isValid()) s.icons[d.id] = img;
+    for (auto& d : m.items) if (auto img = builtInIcon(d); img.isValid()) s.icons[d.id] = img;
     startThread(juce::Thread::Priority::normal);
 }
 
@@ -267,7 +273,7 @@ void Catalog::run() {
         known = s.known;
         s.fromNetwork = fromNet;
         if (!fromNet)
-            s.problem = status == 404 ? "ADA can't read its list yet: the Ada repository is private or has no manifest.json."
+            s.problem = status == 404 ? "Assembler can't read its list yet: the Assembler repository is private or has no manifest.json."
                                       : "GitHub can't be reached. Check your internet connection, then try again (arrow at the top right).";
     }
     triggerAsyncUpdate();
@@ -284,6 +290,7 @@ void Catalog::run() {
         if (threadShouldExit()) return;
         bool have;
         { std::lock_guard<std::mutex> l(mu); have = s.icons[it.id].isValid(); }
+        if (!have) if (auto img = builtInIcon(it); img.isValid()) { std::lock_guard<std::mutex> l(mu); s.icons[it.id] = img; have = true; }
         if (have || it.iconPath.isEmpty()) continue;
         juce::MemoryBlock mb; int st = 0;
         if (httpGetData(juce::String(kRaw) + it.iconPath, mb, st, 6000, cancelled, 1000000)) {
@@ -301,7 +308,7 @@ Remote Catalog::fetch(const ItemDef& it, const std::map<juce::String, KnownTool>
     if (it.source == "files") {
         r.state = 1;
         r.version = "r" + juce::String(it.rev);
-        // files on Bernd's server: what the server says about them now (ADA notices when he replaces one there)
+        // files on Bernd's server: what the server says about them now (Assembler notices when he replaces one there)
         juce::StringArray stamps;
         for (auto& f : it.files) {
             if (f.url.isEmpty()) { r.size += f.size; continue; }

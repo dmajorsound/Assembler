@@ -1,22 +1,22 @@
 #!/usr/bin/env python3
-"""Draws ADA's installer art, in the layout of Collector's installers:
+"""Draws Assembler's installer art, in the layout of Collector's installers:
   installer/mac_dmg/background.png and background@2x.png   the disk image window (640 x 420)
-  installer/win/welcome-icon-100/200.bmp                     ADA icon on the welcome page (72 / 144)
-  installer/win/small-100/200.bmp                            ADA icon top right of the following pages
-  installer/win/wizard-100/200.bmp                           ADA icon in the middle of the last page
-  installer/win/ADA.ico                                        the setup's own icon
+  installer/win/welcome-icon-100/200.bmp                     Assembler icon on the welcome page (72 / 144)
+  installer/win/small-100/200.bmp                            Assembler icon top right of the following pages
+  installer/win/wizard-100/200.bmp                           Assembler icon in the middle of the last page
+  installer/win/Assembler.ico                                        the setup's own icon
   installer/win/welcome-brand-100/200.bmp                     the HTL Spengergasse logo, top right of the welcome page
-The disk image uses Mulish, the font of the tools themselves. The ADA icon comes from resources/Ada_icon_1024.png
-(drawn from resources/Ada_icon.svg). Usage: python3 tools/make_installer_art.py"""
+The disk image uses Mulish, the font of the tools themselves. The Assembler icon comes from resources/Assembler_icon_1024.png
+(drawn from resources/Assembler_icon.svg). Usage: python3 tools/make_installer_art.py"""
 import os
 from PIL import Image, ImageDraw, ImageFont
 
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
 FONTS = os.path.join(ROOT, "resources", "fonts")
-ICON = Image.open(os.path.join(ROOT, "resources", "Ada_icon_1024.png")).convert("RGBA")
+ICON = Image.open(os.path.join(ROOT, "resources", "Assembler_icon_1024.png")).convert("RGBA")
 LOGO = Image.open(os.path.join(ROOT, "resources", "HTL_Spengergasse_logo.png")).convert("RGBA")
 BLUE, LINE, TEXT, GREY = (74, 144, 217), (228, 229, 232), (27, 28, 31), (118, 120, 129)
-NAME, SUB = "ADA", "Audiotools Deployment Assistant"
+NAME, SUB = "Assembler", "Audiotools for HTL Spengergasse"
 
 def icon(px):
     return ICON.resize((px, px), Image.LANCZOS)
@@ -27,14 +27,14 @@ def dmg(s):                        # s = 1 or 2 (Retina)
     im = Image.new("RGB", (W, H), "white"); d = ImageDraw.Draw(im)
     f = lambda w, px: ImageFont.truetype(os.path.join(FONTS, f"Mulish-{w}.ttf"), int(px * S))
     u = lambda v: int(round(v * S))
-    # ADA icon, name, subtitle, rule
+    # Assembler icon, name, subtitle, rule
     ic = icon(u(30)); im.paste(ic, (u(24), u(19)), ic)
     tf, sf = f("Bold", 21), f("Regular", 13)
     d.text((u(64), u(34)), NAME, font=tf, fill=TEXT, anchor="lm")
     tw = d.textlength(NAME, font=tf)
     d.text((u(64) + tw + u(10), u(35.5)), SUB, font=sf, fill=GREY, anchor="lm")
     d.rectangle((u(24), u(62), u(616), u(62.5)), fill=LINE)
-    # 1 over ADA -> Applications (an arrow between them), 2 over Blocked?, a line before it
+    # 1 over Assembler -> Applications (an arrow between them), 2 over Blocked?, a line before it
     nf = f("Bold", 12)
     for cx, n in ((240, "1"), (530, "2")):
         d.ellipse((u(cx - 11.25), u(89 - 11.25), u(cx + 11.25), u(89 + 11.25)), fill=BLUE)
@@ -45,16 +45,16 @@ def dmg(s):                        # s = 1 or 2 (Retina)
     d.rectangle((u(430), u(90), u(430.5), u(220)), fill=LINE)
     # the steps
     stf, snf = f("Regular", 13), f("Bold", 10.5)
-    steps = [(262, "1", ["Drag ADA into Applications."]),
-             (284, "2", ["Open ADA from Applications. macOS says it can’t be opened? Click Done, then",
+    steps = [(262, "1", ["Drag Assembler into Applications."]),
+             (284, "2", ["Open Assembler from Applications. macOS says it can’t be opened? Click Done, then",
                          "double-click Blocked? Open Privacy & Security, scroll down, click Open Anyway."]),
-             (328, "3", ["Open ADA again and choose Open. From now on, it looks after your audio toolkit."])]
+             (328, "3", ["Open Assembler again and choose Open. From now on, it looks after your audio toolkit."])]
     for y, n, lines in steps:
         d.ellipse((u(33 - 9.25), u(y - 9.25), u(33 + 9.25), u(y + 9.25)), fill=BLUE)
         d.text((u(33), u(y + 0.4)), n, font=snf, fill="white", anchor="mm")
         for i, t in enumerate(lines):
             d.text((u(52), u(y + i * 20)), t, font=stf, fill=TEXT, anchor="lm")
-    d.text((u(24), u(394)), "ADA is free and not signed by Apple, so macOS asks once. ADA needs an internet connection.",
+    d.text((u(24), u(394)), "Assembler is free and not signed by Apple, so macOS asks once. Assembler needs an internet connection.",
            font=f("Regular", 10.5), fill=GREY, anchor="lm")
     im = im.resize((640 * s, 420 * s), Image.LANCZOS)
     # the HTL Spengergasse logo top right: 36 high, right edge at 616, top at 16 (doubled on Retina)
@@ -81,5 +81,5 @@ for s in (1, 2):                   # the school's logo for the welcome page (44 
     im = Image.new("RGB", (44 * s, 37 * s), "white"); lh = 34 * s; lw = round(LOGO.width * lh / LOGO.height)
     lg = LOGO.resize((lw, lh), Image.LANCZOS); im.paste(lg, ((44 * s - lw) // 2, (37 * s - lh) // 2), lg)
     im.save(os.path.join(w, f"welcome-brand-{100 * s}.bmp"))
-icon(256).save(os.path.join(w, "ADA.ico"), sizes=[(16, 16), (24, 24), (32, 32), (48, 48), (64, 64), (128, 128), (256, 256)])
+icon(256).save(os.path.join(w, "Assembler.ico"), sizes=[(16, 16), (24, 24), (32, 32), (48, 48), (64, 64), (128, 128), (256, 256)])
 print("written")

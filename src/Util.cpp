@@ -77,7 +77,7 @@ juce::String shellQuote(const juce::String& s) { return "'" + s.replace("'", "'\
 juce::PropertiesFile& settings() {
     static juce::PropertiesFile pf([] {
         juce::PropertiesFile::Options o;
-        o.applicationName = "ADA"; o.folderName = "ADA"; o.filenameSuffix = ".settings";
+        o.applicationName = "Assembler"; o.folderName = "Assembler"; o.filenameSuffix = ".settings";
         o.osxLibrarySubFolder = "Application Support";
         return o;
     }());
@@ -86,17 +86,17 @@ juce::PropertiesFile& settings() {
 
 juce::File logFile() {
 #if JUCE_MAC
-    return juce::File::getSpecialLocation(juce::File::userHomeDirectory).getChildFile("Library/Logs/ADA/ADA.log");
+    return juce::File::getSpecialLocation(juce::File::userHomeDirectory).getChildFile("Library/Logs/Assembler/Assembler.log");
 #else
-    return juce::File::getSpecialLocation(juce::File::userApplicationDataDirectory).getChildFile("ADA/ADA.log");
+    return juce::File::getSpecialLocation(juce::File::userApplicationDataDirectory).getChildFile("Assembler/Assembler.log");
 #endif
 }
 
 juce::String logPlace() {
 #if JUCE_WINDOWS
-    return "%APPDATA%\\ADA\\ADA.log";
+    return "%APPDATA%\\Assembler\\Assembler.log";
 #else
-    return "Library/Logs/ADA/ADA.log";
+    return "Library/Logs/Assembler/Assembler.log";
 #endif
 }
 
@@ -121,7 +121,7 @@ juce::File cacheFolder() {
 #if JUCE_MAC
     return juce::File::getSpecialLocation(juce::File::userHomeDirectory).getChildFile("Library/Caches/at.spengergasse.ada");
 #else
-    return juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("ADA");
+    return juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("Assembler");
 #endif
 }
 

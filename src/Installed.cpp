@@ -12,7 +12,7 @@
 
 namespace ada {
 
-// ---- ADA's own record -----------------------------------------------------------------------------------------------
+// ---- Assembler's own record -----------------------------------------------------------------------------------------------
 
 Record readRecord(const juce::String& id) {
     Record r;
@@ -187,7 +187,7 @@ InstalledInfo detectInstalled(const ItemDef& it, const KnownTool* known) {
         return r;
     }
     if (it.isFiles()) {
-        // Bernd's files: there when ADA copied them and they are still in place
+        // Bernd's files: there when Assembler copied them and they are still in place
         bool all = r.record.exists && !r.record.files.isEmpty();
         for (auto& f : r.record.files) all = all && juce::File(f).exists();
         r.present = all;
@@ -217,11 +217,11 @@ InstalledInfo detectInstalled(const ItemDef& it, const KnownTool* known) {
             r.version = v.isNotEmpty() ? v : (r.record.exists ? r.record.version : juce::String());
             return r;
         }
-        // the hint is the computer's own answer: not found means not installed (even if ADA installed it once)
+        // the hint is the computer's own answer: not found means not installed (even if Assembler installed it once)
         r.present = false;
         return r;
     }
-    // nothing to look at but ADA's own record
+    // nothing to look at but Assembler's own record
     r.present = r.record.exists;
     r.version = r.record.version;
     return r;

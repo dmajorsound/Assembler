@@ -1,5 +1,5 @@
-// ADA - the start of the app: one window with MainComponent in it.
-// Windows: started as "ADA.exe --ada-jobs <file>" (by ADA itself, with administrator rights) it runs the setups listed in
+// Assembler - the start of the app: one window with MainComponent in it.
+// Windows: started as "Assembler.exe --ada-jobs <file>" (by Assembler itself, with administrator rights) it runs the setups listed in
 // that file and quits, without a window - see Runner::runElevatedJobs.
 #include "MainComponent.h"
 #include "Look.h"
@@ -8,13 +8,14 @@ namespace ada {
 
 class MainWindow final : public juce::DocumentWindow {
 public:
-    // the title bar: "ADA - Dedicated to sound."
-    MainWindow() : juce::DocumentWindow("ADA - Dedicated to sound.", Look::get().pal().bg, juce::DocumentWindow::closeButton | juce::DocumentWindow::minimiseButton) {
+    // the title bar: "Assembler - Dedicated to sound."
+    MainWindow() : juce::DocumentWindow("Assembler - Dedicated to sound.", Look::get().pal().bg, juce::DocumentWindow::closeButton | juce::DocumentWindow::minimiseButton) {
         setUsingNativeTitleBar(true);
         auto* mc = new MainComponent();
         mc->onQuitForUpdate = [] { juce::JUCEApplication::getInstance()->systemRequestedQuit(); };
         setContentOwned(mc, true);
-        setResizable(false, false);
+        setResizable(true, false);
+        setResizeLimits(MainComponent::kMinW, MainComponent::kMinH, MainComponent::kMaxW, MainComponent::kMaxH);
         centreWithSize(getWidth(), getHeight());
         setVisible(true);
     }
@@ -23,7 +24,7 @@ public:
 
 class AdaApp final : public juce::JUCEApplication {
 public:
-    const juce::String getApplicationName() override { return "ADA"; }
+    const juce::String getApplicationName() override { return "Assembler"; }
     const juce::String getApplicationVersion() override { return ADA_VERSION_FULL; }
     bool moreThanOneInstanceAllowed() override { return true; }   // (the elevated helper is a second instance)
 
@@ -45,7 +46,7 @@ public:
             if (auto* mc = dynamic_cast<MainComponent*>(window->getContentComponent()); mc != nullptr && mc->isBusy()) {
                 juce::AlertWindow::showAsync(juce::MessageBoxOptions()
                     .withIconType(juce::MessageBoxIconType::WarningIcon)
-                    .withTitle("ADA is still installing")
+                    .withTitle("Assembler is still installing")
                     .withMessage("Quit anyway? The downloads stop. An item that is being installed right now is finished first.")
                     .withButton("Quit", 1).withButton("Keep going", 0).withAssociatedComponent(mc),
                     [this](int b) { if (b == 1) { if (window) if (auto* m = dynamic_cast<MainComponent*>(window->getContentComponent())) m->cancelRun(); quit(); } });

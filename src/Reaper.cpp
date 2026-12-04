@@ -61,7 +61,7 @@ juce::File backupReaperSettings(juce::String& error) {
         }
     }
     if (n == 0) { error = "nothing to back up"; return {}; }
-    const juce::File out = juce::File::getSpecialLocation(juce::File::userDocumentsDirectory).getChildFile("ADA Backups")
+    const juce::File out = juce::File::getSpecialLocation(juce::File::userDocumentsDirectory).getChildFile("Assembler Backups")
                                .getChildFile("REAPER settings " + juce::Time::getCurrentTime().formatted("%Y-%m-%d %H-%M-%S") + ".zip");
     out.getParentDirectory().createDirectory();
     juce::FileOutputStream os(out);
@@ -92,7 +92,7 @@ juce::String mergeKeymap(const juce::String& existing, const juce::String& incom
     std::map<juce::String, juce::String> newByKey;
     for (auto& l : in) newByKey[lineKey(l)] = l;
 
-    // 1. lines ADA wrote the last time and Bernd no longer has: out again
+    // 1. lines Assembler wrote the last time and Bernd no longer has: out again
     for (int i = out.size(); --i >= 0;)
         if (previous.contains(out[i]) && !newByKey.count(lineKey(out[i]))) out.remove(i);
 

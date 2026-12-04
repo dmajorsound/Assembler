@@ -1,29 +1,21 @@
-// See MainComponent.h. Layout and colors follow the approved preview (ADA app preview, 2026-12-03), which follows Collector.
+// See MainComponent.h. Layout and colors follow the approved landscape preview (Assembler, 2026-12-04), which follows Collector.
 #include "MainComponent.h"
 #include "Look.h"
 #include "Util.h"
 #include "Net.h"
+#include "Reaper.h"
 
 namespace ada {
 
 // ---- sizes (logical pixels) ----------------------------------------------------------------------------------------
-static constexpr int W = 620, PAD = 20, HEADER = 74, SECTION = 32, ROW = 56, CHIPS = 36, EXTRA = 30,
-                     ACTION = 64, FOOTER = 34, PROBLEM = 40, CHECK_COL = 70, UPDATE_BOX = 124;
+static constexpr int PAD = 20, HEADER = 74, FOOTER = 34, SIDE_W = 320;
+static constexpr float UMIN = 0.56f, UMAX = 1.3f, CARD_W = 152.0f, CARD_H = 156.0f, CARD_GAP = 10.0f, CAT_GAP = 18.0f;
 
 static const juce::String kDash = juce::String(juce::CharPointer_UTF8("\xe2\x80\x93"));
 static const juce::String kDot = juce::String(juce::CharPointer_UTF8(" \xc2\xb7 "));
 static const juce::String kEllipsis = juce::String(juce::CharPointer_UTF8(" \xe2\x80\xa6"));
 static constexpr const char* kSchool = "https://www.spengergasse.at/";
 
-// the school's logo top right in the header (36 high), and the refresh arrow left of it
-static juce::Rectangle<float> headerLogoBox() {
-    const auto logo = Look::get().logo();
-    const float h = 36.0f, w = logo.isValid() ? h * (float)logo.getWidth() / (float)logo.getHeight() : 0.0f;
-    return { (float)(W - PAD) - w, (float)(HEADER - h) / 2.0f, w, h };
-}
-static juce::Rectangle<int> refreshBox() { return { (int)headerLogoBox().getX() - 24 - 28, 23, 28, 28 }; }
-
-static juce::String verText(const juce::String& v) { return v.isEmpty() ? kDash : shownVersion(v); }
 static juce::String formatLabel(const juce::String& f) { return f == "vst3" ? "VST3" : f == "au" ? "AU" : f == "clap" ? "CLAP" : f.toUpperCase(); }
 static juce::String formatHint(const juce::String& f) {
     if (f == "vst3") return "VST3: for REAPER, Nuendo, Cubase and most other DAWs.";
@@ -31,12 +23,36 @@ static juce::String formatHint(const juce::String& f) {
     return "CLAP: for REAPER, Bitwig Studio and other DAWs that support CLAP.";
 }
 static float textW(const juce::Font& f, const juce::String& s) { return juce::GlyphArrangement::getStringWidth(f, s); }
+static bool onWindows() {
+#if JUCE_WINDOWS
+    return true;
+#else
+    return false;
+#endif
+}
+
+// text with *bold* parts, wrapped; returns the height. g == nullptr only measures.
+static float para(juce::Graphics* g, const juce::String& text, float size, juce::Colour c, float x, float y, float w, bool boldAll = false) {
+    const auto& L = Look::get();
+    juce::AttributedString a;
+    a.setWordWrap(juce::AttributedString::byWord);
+    const auto reg = L.sans(size, boldAll ? 700 : 400), bold = L.sans(size, 700);
+    const auto parts = juce::StringArray::fromTokens(text, "*", "");
+    bool inBold = text.startsWithChar('*');
+    for (int i = 0; i < parts.size(); i++) {
+        if (parts[i].isNotEmpty()) { a.append(parts[i], inBold ? bold : reg, c); inBold = !inBold; }
+    }
+    juce::TextLayout tl;
+    tl.createLayout(a, w);
+    if (g != nullptr) tl.draw(*g, { x, y, w, tl.getHeight() + 2 });
+    return tl.getHeight();
+}
 
 // ---- a small detector thread: what is installed ----------------------------------------------------------------------
 namespace {
 struct Detector final : juce::Thread {
     using Done = std::function<void(std::map<juce::String, InstalledInfo>)>;
-    Detector(Catalog::Snapshot s, Done done) : juce::Thread("ADA detect"), snap(std::move(s)), cb(std::move(done)) { startThread(juce::Thread::Priority::normal); }
+    Detector(Catalog::Snapshot s, Done done) : juce::Thread("Assembler detect"), snap(std::move(s)), cb(std::move(done)) { startThread(juce::Thread::Priority::normal); }
     ~Detector() override { stopThread(20000); }
     void run() override {
         std::map<juce::String, InstalledInfo> r;
@@ -50,18 +66,54 @@ struct Detector final : juce::Thread {
     Catalog::Snapshot snap;
     Done cb;
 };
+
+// What to do after an item was installed (built in; items with other ids simply have none)
+struct Guide { juce::String title; bool open = false, watch = false; std::vector<std::pair<juce::String, juce::String>> steps; };
+const Guide* guideFor(const juce::String& id) {
+    static const std::map<juce::String, Guide> g = {
+        { "reaper", { "REAPER", false, false, { { "Open *REAPER* once", "Then quit it again. This creates your settings folder." } } } },
+        { "soundly", { "Soundly", false, false, { { "Open *Soundly*", "You find it with your other apps." },
+                                                    { "Sign in with your Soundly account", "No account yet? Create a free one in the app." } } } },
+        { "kilohearts", { "Kilohearts Installer", true, true,
+            { { "Sign in or create a free account", "Use your school e-mail." },
+              { "Choose *Kilohearts Essentials*", "The free bundle is enough for the course." },
+              { "Press *Install* and wait", "The installer sets everything up by itself." },
+              { "Come back to Assembler", "Assembler looks for the plug-ins and ticks this step." } } } } };
+    const auto f = g.find(id);
+    return f == g.end() ? nullptr : &f->second;
+}
+
+// extra words the search knows (besides name, what and category)
+juce::String tagsFor(const ItemDef& it) {
+    static const std::map<juce::String, juce::String> t = {
+        { "reaper", "daw host recording editing" }, { "sws", "extension actions scripts" }, { "reaperconfig", "settings preferences setup" },
+        { "reaperkeys", "keyboard shortcuts keys menus toolbars" }, { "soundly", "sound effects sfx library browser" },
+        { "tdrnova", "eq equalizer dynamic tokyo dawn labs" }, { "ahh", "reverb room simulation surround atmos 5.1 dmajorsound" },
+        { "alfred", "denoiser noise reduction cleanup dmajorsound" }, { "binocular", "correlation phase meter loudness goniometer dmajorsound" },
+        { "olaaf", "aaf import conform dmajorsound" }, { "kilohearts", "installer snapin free plug-ins" } };
+    const auto f = t.find(it.id);
+    return (f == t.end() ? juce::String() : f->second) + " " + it.kind + " " + it.id;
+}
 } // namespace
 
 // ---- setup -----------------------------------------------------------------------------------------------------------
 
 MainComponent::MainComponent(bool off) : offline(off) {
     setOpaque(true);
+    setWantsKeyboardFocus(true);
     const juce::String f = settings().getValue("formats", "vst3,au,clap");
     for (auto& x : juce::StringArray::fromTokens(f, ",", "")) if (x.isNotEmpty()) formats.insert(x);
     extrasOn["backup"] = settings().getBoolValue("extra.backup", true);
     extrasOn["keepkeys"] = settings().getBoolValue("extra.keepkeys", true);
-    if (auto* d = juce::Desktop::getInstance().getDisplays().getPrimaryDisplay())
-        maxH = juce::jmax(480, (int)(d->userBounds.getHeight() * 0.9) - 40);
+
+    searchBox.setMultiLine(false);
+    searchBox.setReturnKeyStartsNewLine(false);
+    searchBox.setIndents(0, 0);
+    searchBox.setBorder({});
+    searchBox.addListener(this);
+    addAndMakeVisible(searchBox);
+    applyLook();
+
     if (!offline) {
         catalog = std::make_unique<Catalog>();
         catalog->onChange = [this] { catalogChanged(); };
@@ -72,26 +124,9 @@ MainComponent::MainComponent(bool off) : offline(off) {
         detect();
     }
     runner.onChange = [this] { runStatus = runner.status(); runLine = runner.current(); repaint(); };
-    runner.onFinished = [this] {
-        if (mode != running) return;
-        mode = finished;
-        runStatus = runner.status();
-        int ok = 0, bad = 0;
-        bool reaper = false;
-        for (auto& [id, s] : runStatus) {
-            if (s.phase == ItemStatus::done) ok++; else if (s.phase == ItemStatus::failed) bad++;
-            if (const ItemDef* it = snap.item(id)) reaper = reaper || it->isFiles() || it->kind == "extension";
-        }
-        doneLine = bad == 0 ? (ok > 0 ? (reaper ? "All done. Restart REAPER, then rescan your plug-ins." : "All done. Rescan your plug-ins in your DAW.")
-                                      : "Nothing was changed.")
-                            : juce::String(bad) + (bad == 1 ? " step didn't work. " : " steps didn't work. ") + "Details: " + logPlace();
-        detect();
-        juce::WeakReference<MainComponent> weak(this);
-        juce::Timer::callAfterDelay(6000, [weak] { if (weak != nullptr && !weak->runner.isRunning()) weak->detect(); });
-        relayout();
-    };
+    runner.onFinished = [this] { runFinished(); };
     juce::Desktop::getInstance().addDarkModeSettingListener(this);
-    relayout();
+    setSize(juce::jlimit(kMinW, kMaxW, settings().getIntValue("win.w", kDefaultW)), juce::jlimit(kMinH, kMaxH, settings().getIntValue("win.h", kDefaultH)));
     startTimer(100);
 }
 
@@ -101,17 +136,41 @@ MainComponent::~MainComponent() {
     detector.reset();
 }
 
-void MainComponent::setTestState(const Catalog::Snapshot& s, const std::map<juce::String, InstalledInfo>& inst, int m,
-                                 const std::map<juce::String, ItemStatus>& run, const juce::String& line, int maxHeight) {
+void MainComponent::applyLook() {
+    const auto& p = Look::get().pal();
+    searchBox.setFont(Look::get().sans(14.0f));
+    searchBox.setColour(juce::TextEditor::textColourId, p.ink);
+    searchBox.setColour(juce::TextEditor::backgroundColourId, juce::Colours::transparentBlack);
+    searchBox.setColour(juce::TextEditor::outlineColourId, juce::Colours::transparentBlack);
+    searchBox.setColour(juce::TextEditor::focusedOutlineColourId, juce::Colours::transparentBlack);
+    searchBox.setColour(juce::TextEditor::highlightColourId, p.accent.withAlpha(0.3f));
+    searchBox.setColour(juce::TextEditor::highlightedTextColourId, p.ink);
+    searchBox.setColour(juce::CaretComponent::caretColourId, p.accent);
+    searchBox.applyColourToAllText(p.ink, true);
+    searchBox.setTextToShowWhenEmpty("Search tools and plug-ins", p.sub);
+}
+
+void MainComponent::resized() {
+    if (!testMode && getWidth() >= kMinW) { settings().setValue("win.w", getWidth()); settings().setValue("win.h", getHeight()); settings().saveIfNeeded(); }
+    relayout();
+}
+
+void MainComponent::setTestState(const Catalog::Snapshot& s, const std::map<juce::String, InstalledInfo>& inst, Mode m, Scope sc,
+                                 const std::map<juce::String, ItemStatus>& run, const std::vector<juce::String>& queue, bool uninstall,
+                                 const juce::String& query, const std::set<juce::String>& ticks) {
     testMode = true;
 #if JUCE_LINUX
     if (std::getenv("ADA_TEST_UPDATE") != nullptr && !self) self = std::make_unique<SelfUpdate>();
 #endif
     snap = s; installed = inst; detecting = false;
-    mode = (Mode)m; runStatus = run; runLine = line;
-    if (maxHeight > 0) maxH = maxHeight;
-    if (mode == finished) doneLine = "1 step didn't work. Details: " + logPlace();
+    mode = m; scope = sc; runStatus = run; runQueue = queue; runUninstall = uninstall;
     recomputeDefaults();
+    if (!ticks.empty()) {
+        for (auto i : allItems()) ticked[snap.manifest.items[(size_t)i].id] = false;
+        for (auto& t : ticks) { ticked[t] = true; rmTicked[t] = true; }
+        for (auto& t : ticks) touched.insert(t);
+    }
+    searchBox.setText(query, false);
     relayout();
 }
 
@@ -137,9 +196,9 @@ void MainComponent::detect() {
     });
 }
 
-// a row is ticked by itself when the item is missing or has an update - unless Bernd said so, or the user changed it
+// a card is ticked by itself when the item is missing or has an update - unless Bernd said so, or the user changed it
 void MainComponent::recomputeDefaults() {
-    for (auto i : shownItems()) {
+    for (auto i : allItems()) {
         const auto& it = snap.manifest.items[(size_t)i];
         if (touched.count(it.id)) continue;
         const auto s = rowState(it);
@@ -149,28 +208,50 @@ void MainComponent::recomputeDefaults() {
 
 // ---- what is shown ---------------------------------------------------------------------------------------------------
 
-std::vector<int> MainComponent::shownItems() const {
+std::vector<int> MainComponent::allItems() const {
     std::vector<int> r;
-    for (auto& s : sections()) for (auto i : s.items) r.push_back(i);
+    for (int i = 0; i < (int)snap.manifest.items.size(); i++) {
+        const auto& it = snap.manifest.items[(size_t)i];
+        if (it.visible && it.here) r.push_back(i);
+    }
     return r;
 }
 
-std::vector<MainComponent::Section> MainComponent::sections() const {
+bool MainComponent::matchesQuery(const ItemDef& it) const {
+    const juce::String q = searchBox.getText().trim().toLowerCase();
+    if (q.isEmpty()) return true;
+    const juce::String hay = (it.name + " " + it.what + " " + it.group + " " + tagsFor(it)).toLowerCase();
+    for (auto& w : juce::StringArray::fromTokens(q, " ", "")) if (w.isNotEmpty() && !hay.contains(w)) return false;
+    return true;
+}
+
+std::vector<MainComponent::Section> MainComponent::sections(bool filtered) const {
     std::vector<Section> out;
-    for (int i = 0; i < (int)snap.manifest.items.size(); i++) {
+    for (auto i : allItems()) {
         const auto& it = snap.manifest.items[(size_t)i];
-        if (!it.visible || !it.here) continue;
+        if (filtered && !matchesQuery(it)) continue;
         Section* s = nullptr;
         for (auto& x : out) if (x.title == it.group) s = &x;
         if (s == nullptr) { out.push_back({ it.group, {} }); s = &out.back(); }
         s->items.push_back(i);
     }
+    // REAPER, Soundly, Plug-ins, Tools first; sections Bernd adds follow in their own order
+    static const char* first[] = { "REAPER", "Soundly", "Plug-ins", "Tools" };
+    std::stable_sort(out.begin(), out.end(), [](const Section& a, const Section& b) {
+        const auto rank = [](const juce::String& t) { for (int k = 0; k < 4; k++) if (t.equalsIgnoreCase(first[k])) return k; return 4; };
+        return rank(a.title) < rank(b.title);
+    });
     return out;
 }
 
 const Remote* MainComponent::remoteOf(const ItemDef& it) const {
     const auto f = snap.remote.find(it.id);
     return f == snap.remote.end() ? nullptr : &f->second;
+}
+
+bool MainComponent::isInstalled(const ItemDef& it) const {
+    const auto f = installed.find(it.id);
+    return f != installed.end() && f->second.present;
 }
 
 juce::StringArray MainComponent::formatsHere() const {
@@ -182,7 +263,7 @@ juce::StringArray MainComponent::formatsHere() const {
 }
 
 bool MainComponent::anyFiles() const {
-    for (auto i : shownItems()) {
+    for (auto i : allItems()) {
         const auto& it = snap.manifest.items[(size_t)i];
         if (it.isFiles() || it.installType == "dylib" || it.installType == "dll") return true;
     }
@@ -190,604 +271,938 @@ bool MainComponent::anyFiles() const {
 }
 
 bool MainComponent::anyChips() const {
-    for (auto i : shownItems()) if (snap.manifest.items[(size_t)i].isPlugin() && snap.knownFor(snap.manifest.items[(size_t)i]) != nullptr) return true;
+    for (auto i : allItems()) if (snap.manifest.items[(size_t)i].isPlugin() && snap.knownFor(snap.manifest.items[(size_t)i]) != nullptr) return true;
     return false;
 }
 
-int MainComponent::pickedCount() const {
-    int n = 0;
-    for (auto i : shownItems()) {
+bool MainComponent::eligible(const ItemDef& it) const {
+    if (scope == rmScope) return isInstalled(it);
+    const auto s = rowState(it);
+    return s.selectable && s.needed;
+}
+
+bool MainComponent::isTicked(const ItemDef& it) const {
+    if (scope == rmScope) return rmTicked.count(it.id) && rmTicked.at(it.id);
+    return ticked.count(it.id) && ticked.at(it.id);
+}
+
+std::vector<int> MainComponent::picked() const {
+    std::vector<int> r;
+    for (auto i : allItems()) {
         const auto& it = snap.manifest.items[(size_t)i];
-        if (ticked.count(it.id) && ticked.at(it.id) && rowState(it).selectable) n++;
+        if (eligible(it) && isTicked(it)) r.push_back(i);
     }
-    return n;
+    return r;
 }
 
 juce::int64 MainComponent::pickedBytes() const {
     juce::int64 b = 0;
-    for (auto i : shownItems()) {
-        const auto& it = snap.manifest.items[(size_t)i];
-        if (ticked.count(it.id) && ticked.at(it.id) && rowState(it).selectable)
-            if (auto* r = remoteOf(it)) b += r->size;
-    }
+    for (auto i : picked()) if (auto* r = remoteOf(snap.manifest.items[(size_t)i])) b += r->size;
     return b;
 }
 
-MainComponent::BannerKind MainComponent::banner() const {
-    if (mode == running) return noBanner;
-    if (snap.manifest.message.show && !messageLater) return bernd;
+MainComponent::BarKind MainComponent::barKind() const {
+    if (mode != picking) return noBar;
     if (self && !selfLater) {
         const auto st = self->state();
-        if (st == SelfUpdate::newerOut || st == SelfUpdate::downloading || st == SelfUpdate::installing || st == SelfUpdate::failed) return selfUpdate;
+        if (st == SelfUpdate::newerOut || st == SelfUpdate::downloading || st == SelfUpdate::installing || st == SelfUpdate::failed || st == SelfUpdate::downloaded) return selfBar;
     }
-    return noBanner;
+    if (snap.manifest.message.show && !messageLater) return bernd;
+    return noBar;
 }
 
-// ---- layout ----------------------------------------------------------------------------------------------------------
+// ---- geometry --------------------------------------------------------------------------------------------------------
+
+juce::Rectangle<int> MainComponent::mainRect() const { return { 0, HEADER, getWidth() - SIDE_W, getHeight() - HEADER - FOOTER }; }
+juce::Rectangle<int> MainComponent::sideRect() const { return { getWidth() - SIDE_W, HEADER, SIDE_W, getHeight() - HEADER - FOOTER }; }
+juce::Rectangle<int> MainComponent::refreshRect() const { return { 190, 23, 28, 28 }; }
+juce::Rectangle<int> MainComponent::searchRect() const {
+    const int left = 234, right = getWidth() - PAD - 250 - 20;
+    return { left, 18, juce::jlimit(180, 480, right - left), 38 };
+}
 
 void MainComponent::layout() {
     hits.clear();
-    hits.push_back({ { PAD, 16, 42, 42 }, qicon, 0, false });
-    hits.push_back({ refreshBox(), refresh, 0, false });
-    // the part that scrolls (y from its top)
-    int y = 0;
-    if (banner() != noBanner) {
-        const int by = y + 16 + 58;
-        hits.push_back({ { W - PAD - 16 - 132, by, 132, 36 }, bannerUpdate, 0, true });
-        hits.push_back({ { W - PAD - 16 - 132 - 10 - 86, by, 86, 36 }, bannerLater, 0, true });
-        if (banner() == selfUpdate || snap.manifest.message.notes.isNotEmpty())
-            hits.push_back({ { PAD + 16 + 56, by + 8, 90, 22 }, bannerNotes, 0, true });
-        y += UPDATE_BOX;
-    }
-    for (auto& s : sections()) {
-        y += SECTION;
-        for (auto i : s.items) { hits.push_back({ { 0, y, W, ROW }, row, i, true }); y += ROW; }
-    }
-    if (snap.problem.isNotEmpty() && mode == picking) y += PROBLEM;
-    if (mode == picking) {
-        if (anyChips()) {
-            y += SECTION;
-            int x = PAD;
-            const auto fh = formatsHere();
-            for (int i = 0; i < fh.size(); i++) {
-                const int w = (int)textW(Look::get().sans(12.5f, 700), formatLabel(fh[i])) + 26;
-                hits.push_back({ { x, y + 4, w, 26 }, chip, i, true });
-                x += w + 8;
-            }
-            y += CHIPS;
-        }
-        if (anyFiles()) {
-            y += SECTION;
-            for (int i = 0; i < 2; i++) { hits.push_back({ { PAD - 6, y, W - 2 * PAD + 12, EXTRA }, extra, i, true }); y += EXTRA; }
-        }
-        y += 8;
-    } else y += 44;   // the note under the rows while installing
-    contentH = y;
+    hits.push_back({ { PAD, 16, 42, 42 }, qicon, 0, 0 });
+    hits.push_back({ refreshRect(), refresh, 0, 0 });
+    const auto sr = searchRect();
+    searchBox.setBounds(sr.getX() + 36, sr.getY() + 6, sr.getWidth() - 36 - 36, sr.getHeight() - 12);
+    if (searchBox.getText().isNotEmpty()) hits.push_back({ { sr.getRight() - 32, sr.getY() + 7, 24, 24 }, searchClear, 0, 0 });
 
-    const int fixed = HEADER + ACTION + FOOTER;
-    viewH = (maxH > 0 && contentH + fixed > maxH) ? maxH - fixed : contentH;
-    scrollY = juce::jlimit(0, juce::jmax(0, contentH - viewH), scrollY);
-    const int ay = HEADER + viewH;
-    hits.push_back({ { W - PAD - 170, ay + 14, 170, 36 }, button, 0, false });
-    hits.push_back({ { W - PAD - 150, ay + ACTION + 6, 150, 22 }, site, 0, false });
-    hits.push_back({ { W - PAD - 150 - 150, ay + ACTION + 6, 146, 22 }, updateNote, 0, false });
+    // the cards
+    const auto mr = mainRect();
+    const int availW = mr.getWidth() - 2 * PAD;
+    barBox = {};
+    int headY = 0;
+    if (barKind() != noBar && !detecting) { barBox = { PAD, 12, availW, 44 }; headY = 12 + 44 + 4; }
+    const auto secs = sections(true);
+    const float uMax = juce::jmin(UMAX, (float)(availW - 40) / (5.0f * CARD_W));
+    const auto place = [&](float uu) -> int {
+        boxes.clear(); heads.clear();
+        const float cw = CARD_W * uu, ch = CARD_H * uu;
+        float x = 0; int y = headY; int rowH = 0;
+        for (auto& s : secs) {
+            const int n = (int)s.items.size();
+            const float catW = n * cw + (n - 1) * CARD_GAP;
+            if (x > 0 && x + catW > (float)availW + 0.5f) { x = 0; y += rowH + 6; rowH = 0; }
+            heads.push_back({ s.title, { PAD + (int)x, y, (int)catW, 26 } });
+            for (int k = 0; k < n; k++) boxes.push_back({ s.items[(size_t)k], { (float)PAD + x + k * (cw + CARD_GAP), (float)y + 26.0f, cw, ch } });
+            rowH = juce::jmax(rowH, 26 + (int)ch + 4);
+            x += catW + CAT_GAP;
+        }
+        return y + rowH + 8;
+    };
+    u = juce::jmax(UMIN, uMax);
+    int h = place(u);
+    for (int i = 0; i < 8 && h > mr.getHeight() && u > UMIN + 0.0005f; i++) {
+        u = juce::jmax(UMIN, u * juce::jmin((float)mr.getHeight() / (float)h, 0.985f));
+        h = place(u);
+    }
+    mainContentH = h;
+    mainScrollY = juce::jlimit(0, juce::jmax(0, mainContentH - mr.getHeight()), mainScrollY);
+    for (size_t i = 0; i < boxes.size(); i++) hits.push_back({ boxes[i].r.toNearestInt(), card, boxes[i].item, 1 });
+    if (!barBox.isEmpty()) {
+        const auto b = barSpec();
+        const int by = barBox.getY() + 8;
+        int bx = barBox.getRight() - 8;
+        if (b.go) { bx -= 110; hits.push_back({ { bx, by, 110, 28 }, barGo, 0, 1 }); bx -= 4; }
+        if (b.later) { bx -= 52; hits.push_back({ { bx, by, 52, 28 }, barLater, 0, 1 }); bx -= 4; }
+        if (b.notes) { bx -= 90; hits.push_back({ { bx, by, 90, 28 }, barNotes, 0, 1 }); }
+    }
+
+    // the side panel
+    sideContent(nullptr);
+    sideScrollY = juce::jlimit(0, juce::jmax(0, sideContentH - sideList.getHeight()), sideScrollY);
+
+    hits.push_back({ {}, site, 0, 0 });
+    hits.push_back({ {}, updNote, 0, 0 });
 }
 
 void MainComponent::relayout() {
     layout();
-    const int h = HEADER + viewH + ACTION + FOOTER;
-    if (getHeight() != h || getWidth() != W) setSize(W, h);
     repaint();
 }
 
-juce::Rectangle<int> MainComponent::onScreen(const Hit& h) const { return h.scrolls ? h.r.translated(0, HEADER - scrollY) : h.r; }
+juce::Rectangle<int> MainComponent::onScreen(const Hit& h) const {
+    if (h.region == 1) return h.r.translated(0, HEADER - mainScrollY);
+    if (h.region == 2) return h.r.translated(0, -sideScrollY);
+    return h.r;
+}
 
 const MainComponent::Hit* MainComponent::hitAt(juce::Point<int> p) const {
-    const bool inView = p.y >= HEADER && p.y < HEADER + viewH;
     for (auto it = hits.rbegin(); it != hits.rend(); ++it) {
-        if (it->scrolls && !inView) continue;
+        if (it->region == 1 && !mainRect().contains(p)) continue;
+        if (it->region == 2 && !sideList.contains(p)) continue;
+        if (it->r.isEmpty()) continue;
         if (onScreen(*it).contains(p)) return &*it;
     }
     return nullptr;
 }
 
-// ---- what a row says ---------------------------------------------------------------------------------------------------
+// ---- what a card says ------------------------------------------------------------------------------------------------
 
 MainComponent::RowState MainComponent::rowState(const ItemDef& it) const {
     const auto& p = Look::get().pal();
     RowState s;
     s.statusColour = p.sub;
-    s.hereColour = p.sub;
     const Remote* r = remoteOf(it);
     const bool watched = it.source == "url" && it.detect != "manual";
     if (it.isFiles()) s.top = "r" + juce::String(it.rev);
-    else if (r != nullptr && r->state == 1 && r->version.isNotEmpty()) s.top = verText(r->version);
-    else if (it.source == "url" && it.detect == "manual" && it.version.isNotEmpty()) s.top = verText(it.version);
+    else if (r != nullptr && r->state == 1 && r->version.isNotEmpty()) s.top = shownVersion(r->version);
+    else if (it.source == "url" && it.detect == "manual" && it.version.isNotEmpty()) s.top = shownVersion(it.version);
     else s.top = watched ? juce::String() : kDash;
 
     const auto iit = installed.find(it.id);
     const InstalledInfo* in = iit == installed.end() ? nullptr : &iit->second;
-    if (detecting || in == nullptr) s.here = "Looking for it on this computer" + kEllipsis;
-    else if (!in->present) s.here = "Not on this computer";
-    else {
-        juce::StringArray f;
-        for (auto& x : in->formats) f.add(formatLabel(x));
-        s.here = "Installed" + (in->version.isNotEmpty() ? " " + shownVersion(in->version) : juce::String())
-               + (f.isEmpty() ? juce::String() : kDot + f.joinIntoString(", "));
-        s.hereColour = p.ink.withAlpha(0.75f);
-    }
 
-    if (mode != picking && runStatus.count(it.id)) {
-        const auto& rs = runStatus.at(it.id);
-        switch (rs.phase) {
-            case ItemStatus::waiting:     s.status = rs.progress >= 1.0 ? "Downloaded, waiting" : "Waiting"; break;
-            case ItemStatus::downloading: s.status = rs.progress >= 0 ? "Downloading" + kEllipsis + " " + juce::String(juce::roundToInt(rs.progress * 100)) + "%" : "Downloading" + kEllipsis; break;
-            case ItemStatus::installing:  s.status = (it.isFiles() ? "Copying" : "Installing") + kEllipsis; s.statusColour = p.accent; break;
-            case ItemStatus::done:        s.status = rs.note.isNotEmpty() ? rs.note : juce::String("Done"); s.statusColour = p.green; s.check = true; break;
-            case ItemStatus::failed:      s.status = rs.note.isNotEmpty() ? rs.note : juce::String("Didn't work"); s.statusColour = p.redText; break;
-            case ItemStatus::cancelled:   s.status = rs.note.isNotEmpty() ? rs.note : juce::String("Cancelled"); break;
-        }
-        return s;
-    }
-    if (mode != picking) { s.status = "Not part of this run"; return s; }
-
-    // can it be installed at all?
     bool available = false;
     if (it.isFiles()) available = r == nullptr || r->state != 2;
     else if (it.source == "url") available = it.link.isNotEmpty() && !(r != nullptr && r->state == 2 && r->error.contains("web page"));
     else available = r != nullptr && r->state == 1 && r->asset.isNotEmpty();
     if (!available) {
         if (r == nullptr || r->state == 0) s.status = "Checking" + kEllipsis;
-        else if (r->error.contains("web page")) { s.status = "The link opens a web page, not a file"; s.statusColour = p.redText; }
+        else if (r->error.contains("web page")) { s.status = "Link is a web page"; s.statusColour = p.redText; }
         else if (r->error == "no release") s.status = "No release yet";
-        else if (r->error == "no installer for this system") s.status = "No installer for this system";
-        else s.status = "No answer from GitHub";
+        else if (r->error == "no installer for this system") s.status = "Not for this system";
+        else s.status = "No answer";
         return s;
     }
     s.selectable = true;
-    if (detecting || in == nullptr) { s.status = "Checking" + kEllipsis; return s; }
+    if (detecting || in == nullptr) { s.status = "Looking" + kEllipsis; return s; }
     if (!in->present) { s.status = "Not installed"; s.statusColour = p.accent; s.needed = true; return s; }
 
     bool update = false;
     if (it.isFiles()) {
-        if (in->record.rev < it.rev) { update = true; s.from = "r" + juce::String(in->record.rev); s.to = "r" + juce::String(it.rev); }
-        else if (r != nullptr && r->state == 1 && r->stamp.isNotEmpty() && in->record.stamp.isNotEmpty() && r->stamp != in->record.stamp) {
-            s.dot = true; s.statusColour = p.redText; s.needed = true;
-            s.status = "New files from Bernd";
-            return s;
-        }
+        if (in->record.rev < it.rev) update = true;
+        else if (r != nullptr && r->state == 1 && r->stamp.isNotEmpty() && in->record.stamp.isNotEmpty() && r->stamp != in->record.stamp) update = true;
     } else if (watched) {
-        if (r != nullptr && r->state == 1 && r->stamp.isNotEmpty() && in->record.stamp.isNotEmpty() && r->stamp != in->record.stamp) {
-            s.dot = true; s.statusColour = p.redText; s.needed = true;
-            s.status = "New download at the link";
-            return s;
-        }
-        if (!in->record.exists || r == nullptr || r->state != 1) { s.status = "Installed"; return s; }
-    } else if (r != nullptr && r->state == 1 && r->version.isNotEmpty() && in->version.isNotEmpty() && newer(r->version, in->version)) {
-        update = true; s.from = verText(in->version); s.to = verText(r->version);
-    } else if (it.source == "url" && it.version.isNotEmpty() && in->version.isNotEmpty() && newer(it.version, in->version)) {
-        update = true; s.from = verText(in->version); s.to = verText(it.version);
-    } else if (in->version.isEmpty()) { s.status = "Installed"; return s; }
+        if (r != nullptr && r->state == 1 && r->stamp.isNotEmpty() && in->record.stamp.isNotEmpty() && r->stamp != in->record.stamp) update = true;
+        else if (!in->record.exists || r == nullptr || r->state != 1) { s.status = "Installed"; return s; }
+    } else if (r != nullptr && r->state == 1 && r->version.isNotEmpty() && in->version.isNotEmpty() && newer(r->version, in->version)) update = true;
+    else if (it.source == "url" && it.version.isNotEmpty() && in->version.isNotEmpty() && newer(it.version, in->version)) update = true;
+    else if (in->version.isEmpty()) { s.status = "Installed"; return s; }
 
-    if (update) {
-        s.dot = true; s.arrow = true; s.statusColour = p.redText; s.needed = true;
-        s.status = "Update";
-        return s;
-    }
+    if (update) { s.dot = true; s.statusColour = p.redText; s.needed = true; s.status = "Update"; return s; }
     s.status = "Up to date"; s.statusColour = p.green; s.check = true;
     return s;
 }
 
+juce::String MainComponent::beforeText(const ItemDef& it) const {
+    const bool win = onWindows();
+    const auto iit = installed.find(it.id);
+    const bool present = iit != installed.end() && iit->second.present;
+    if (it.isFiles()) return "Assembler saves a backup first, then copies the course files into REAPER.";
+    if (it.installType == "dylib" || it.installType == "dll") return "Assembler copies it into your REAPER folder. Please quit REAPER first.";
+    if (it.id == "kilohearts") return win ? "Windows asks for permission. Then the Kilohearts Installer opens."
+                                          : "Your Mac asks for your password. Then the Kilohearts Installer opens.";
+    if (it.isPlugin() && snap.knownFor(it) != nullptr)
+        return present && iit->second.version.isNotEmpty() ? "Replaces your version " + shownVersion(iit->second.version) + ". Takes a few seconds."
+                                                           : juce::String("Installs in a few seconds.");
+    if (it.isPlugin()) return "A small installer runs in the background.";
+    return win ? it.name + " installs by itself. Windows asks for permission."
+               : "Your Mac asks for your password. " + it.name + " installs by itself.";
+}
+
+juce::String MainComponent::removeText(const ItemDef& it) const {
+    if (it.isPlugin()) return "Removes the plug-in files. Your presets stay.";
+    if (it.installType == "dylib" || it.installType == "dll") return "Removes the extension from your REAPER folder.";
+    if (it.isFiles()) return "Takes out the files and shortcuts Assembler added. Your own stay.";
+    return onWindows() ? "Remove it in Windows Settings, Apps. Your account stays." : "Moves the app to the Trash. Your account stays.";
+}
+
+// ---- the green bar (Bernd's message, or a newer Assembler) -------------------------------------------------------------------
+
+MainComponent::BarSpec MainComponent::barSpec() const {
+    BarSpec b;
+    if (barKind() == bernd) {
+        b.bold = snap.manifest.message.title;
+        b.rest = " " + snap.manifest.message.body;
+        int needed = 0;
+        for (auto i : allItems()) { const auto s = rowState(snap.manifest.items[(size_t)i]); if (s.selectable && s.needed) needed++; }
+        b.go = needed > 0; b.goLabel = "Update"; b.later = true; b.notes = snap.manifest.message.notes.isNotEmpty();
+        return b;
+    }
+    if (barKind() != selfBar || !self) return b;
+    const auto st = self->state();
+    const juce::String v = shownVersion(self->tag());
+    switch (st) {
+        case SelfUpdate::downloading:
+            b.bold = "Downloading Assembler " + v + kEllipsis; b.rest = " Please keep Assembler open.";
+            b.progress = true; b.prog = juce::jmax(0.0, self->progress()); break;
+        case SelfUpdate::installing:
+            b.bold = "Updating Assembler to " + v + kEllipsis; b.rest = " Putting the new Assembler in place. See you in a second.";
+            b.progress = true; b.indeterminate = true; break;
+        case SelfUpdate::downloaded:
+            b.bold = "Assembler " + v + " is downloaded."; b.rest = " Install it when you are ready.";
+            b.go = true; b.goLabel = "Install now"; break;
+        case SelfUpdate::failed:
+            b.bold = "The update didn't work."; b.rest = " Reason: " + self->error() + ".";
+            b.go = true; b.goLabel = "Try again"; b.later = true; b.notes = true; break;
+        default:
+            b.bold = "Assembler " + v + " is here!"; b.rest = " Update in one click.";
+            b.go = true; b.goLabel = "Update now"; b.later = true; b.notes = true; break;
+    }
+    return b;
+}
+
 // ---- painting ----------------------------------------------------------------------------------------------------------
 
-void MainComponent::paintCheckbox(juce::Graphics& g, juce::Rectangle<float> r, bool on, bool enabled) {
+void MainComponent::paintCheckbox(juce::Graphics& g, juce::Rectangle<float> r, bool on, bool enabled, bool danger) {
     const auto& p = Look::get().pal();
-    const float a = enabled ? 1.0f : 0.35f;
+    const float a = enabled ? 1.0f : 0.3f;
+    const auto c = danger ? p.redText : p.accent;
     if (on) {
-        g.setColour(p.accent.withMultipliedAlpha(a));
-        g.fillRoundedRectangle(r, 4.5f);
-        drawCheck(g, r.reduced(3.5f), juce::Colours::white.withMultipliedAlpha(a), 2.0f);
+        g.setColour(c.withMultipliedAlpha(a));
+        g.fillRoundedRectangle(r, r.getWidth() * 0.25f);
+        drawCheck(g, r.reduced(r.getWidth() * 0.2f), juce::Colours::white.withMultipliedAlpha(a), juce::jmax(1.4f, r.getWidth() * 0.1f));
     } else {
         g.setColour(p.sub.withMultipliedAlpha(a));
-        g.drawRoundedRectangle(r.reduced(0.75f), 4.5f, 1.5f);
+        g.drawRoundedRectangle(r.reduced(0.75f), r.getWidth() * 0.25f, 1.5f);
     }
 }
 
-// a plain icon for items without their own: a box (like the admin page's)
+// a plain icon for items without their own: a box
 static void drawBoxGlyph(juce::Graphics& g, juce::Rectangle<float> r, juce::Colour c) {
-    const auto b = r.withSizeKeepingCentre(16, 16);
+    const float k = juce::jmax(0.4f, r.getWidth() / 34.0f);
+    const auto b = r.withSizeKeepingCentre(16 * k, 16 * k);
     const float x = b.getX(), y = b.getY();
     juce::Path p;
-    p.startNewSubPath(x + 8, y + 0.8f); p.lineTo(x + 14.5f, y + 4); p.lineTo(x + 14.5f, y + 12); p.lineTo(x + 8, y + 15.2f);
-    p.lineTo(x + 1.5f, y + 12); p.lineTo(x + 1.5f, y + 4); p.closeSubPath();
-    p.startNewSubPath(x + 1.8f, y + 4.2f); p.lineTo(x + 8, y + 7.4f); p.lineTo(x + 14.2f, y + 4.2f);
-    p.startNewSubPath(x + 8, y + 7.4f); p.lineTo(x + 8, y + 15);
+    p.startNewSubPath(x + 8 * k, y + 0.8f * k); p.lineTo(x + 14.5f * k, y + 4 * k); p.lineTo(x + 14.5f * k, y + 12 * k); p.lineTo(x + 8 * k, y + 15.2f * k);
+    p.lineTo(x + 1.5f * k, y + 12 * k); p.lineTo(x + 1.5f * k, y + 4 * k); p.closeSubPath();
+    p.startNewSubPath(x + 1.8f * k, y + 4.2f * k); p.lineTo(x + 8 * k, y + 7.4f * k); p.lineTo(x + 14.2f * k, y + 4.2f * k);
+    p.startNewSubPath(x + 8 * k, y + 7.4f * k); p.lineTo(x + 8 * k, y + 15 * k);
     g.setColour(c);
-    g.strokePath(p, juce::PathStrokeType(1.4f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+    g.strokePath(p, juce::PathStrokeType(1.4f * k, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
 }
 
-void MainComponent::paintRow(juce::Graphics& g, int index, juce::Rectangle<int> r) {
+void MainComponent::paintThumb(juce::Graphics& g, const ItemDef& it, juce::Rectangle<float> r, float radius) {
+    const auto& L = Look::get();
+    const auto& p = L.pal();
+    const auto icon = snap.icons.count(it.id) ? snap.icons.at(it.id) : juce::Image();
+    if (icon.isValid()) {
+        juce::Graphics::ScopedSaveState ss(g);
+        juce::Path clip; clip.addRoundedRectangle(r, radius);
+        g.reduceClipRegion(clip, {});
+        g.setColour(juce::Colours::black);   // (an image is drawn with the opacity of the current colour)
+        g.drawImage(icon, r, juce::RectanglePlacement::centred);
+    } else {
+        g.setColour(p.line);
+        g.fillRoundedRectangle(r, radius);
+        drawBoxGlyph(g, r, p.sub);
+    }
+    g.setColour(p.line);
+    g.drawRoundedRectangle(r.reduced(0.5f), radius, 1.0f);
+}
+
+void MainComponent::paintCard(juce::Graphics& g, int index, juce::Rectangle<float> r) {
     const auto& L = Look::get();
     const auto& p = L.pal();
     const auto& it = snap.manifest.items[(size_t)index];
     const auto s = rowState(it);
-    if (hoverKind == row && hoverIndex == index && mode == picking && s.selectable) {
-        g.setColour(p.accent.withAlpha(L.isDark() ? 0.08f : 0.05f));
-        g.fillRect(r);
-    }
-    g.setColour(p.line);
-    g.fillRect(r.getX(), r.getBottom() - 1, r.getWidth(), 1);
+    const bool choosing = mode == picking;
+    const bool sel = choosing && eligible(it);
+    const bool on = sel && isTicked(it);
+    const bool rm = scope == rmScope && choosing;
+    const bool hover = hoverKind == card && hoverIndex == index && sel;
+    const auto accent = rm ? p.redText : p.accent;
+    const float k = u;
 
-    // icon
-    const auto iconR = juce::Rectangle<float>((float)PAD, (float)r.getY() + 11.0f, 34.0f, 34.0f);
-    const auto icon = snap.icons.count(it.id) ? snap.icons.at(it.id) : juce::Image();
-    if (icon.isValid()) g.drawImage(icon, iconR, juce::RectanglePlacement::centred);
-    else {
-        g.setColour(p.line.withAlpha(L.isDark() ? 1.0f : 0.7f));
-        g.fillRoundedRectangle(iconR, 8.0f);
-        drawBoxGlyph(g, iconR, p.sub);
-    }
+    g.setColour(on ? accent.withAlpha(rm ? 0.07f : (L.isDark() ? 0.14f : 0.07f)) : hover ? p.accent.withAlpha(L.isDark() ? 0.08f : 0.05f) : p.bg);
+    g.fillRoundedRectangle(r, 12 * k);
+    g.setColour(on ? accent : p.line);
+    g.drawRoundedRectangle(r.reduced(0.75f), 12 * k, 1.5f);
 
-    // line 1: name and what it is; line 2: what is on this computer
-    const int textX = PAD + 34 + 12;
-    const int right = W - PAD - CHECK_COL - 12;
-    const int nameW = right - 125 - textX;
-    const auto nameFont = L.sans(15.0f, 700);
-    const float nw = juce::jmin((float)nameW, textW(nameFont, it.name) + 2);
+    paintThumb(g, it, { r.getX() + 12 * k, r.getY() + 12 * k, 54 * k, 54 * k }, 13 * k);
+    const float cb = juce::jmax(13.0f, 20 * k);
+    paintCheckbox(g, { r.getRight() - 9 * k - cb, r.getY() + 9 * k, cb, cb }, on, sel, rm);
+
     g.setColour(p.ink);
-    g.setFont(nameFont);
-    g.drawText(it.name, juce::Rectangle<float>((float)textX, (float)r.getY() + 9, nw, 20), juce::Justification::centredLeft, true);
+    g.setFont(L.sans(juce::jmax(10.0f, 14 * k), 700));
+    g.drawText(it.name, juce::Rectangle<float>(r.getX() + 12 * k, r.getY() + 72 * k, r.getWidth() - 20 * k, 20 * k), juce::Justification::centredLeft, true);
     g.setColour(p.sub);
-    g.setFont(L.sans(12.5f));
-    g.drawText(it.what, juce::Rectangle<float>((float)textX + nw + 8, (float)r.getY() + 10, (float)nameW - nw - 8, 20), juce::Justification::centredLeft, true);
-    g.setColour(s.hereColour);
-    g.setFont(L.sans(12.5f));
-    g.drawText(s.here, textX, r.getY() + 29, nameW + 40, 17, juce::Justification::centredLeft, true);
+    g.setFont(L.sans(juce::jmax(9.0f, 11.5f * k)));
+    g.drawFittedText(it.what, juce::Rectangle<float>(r.getX() + 12 * k, r.getY() + 93 * k, r.getWidth() - 20 * k, 30 * k).toNearestInt(),
+                     juce::Justification::topLeft, 2, 1.0f);
 
-    // newest version (top) and status (below), right-aligned
-    if (s.top.isNotEmpty()) {
-        const auto mf = L.mono(13.0f);
-        const float vw = textW(mf, s.top);
-        g.setColour(p.ink);
-        g.setFont(mf);
-        g.drawText(s.top, juce::Rectangle<float>((float)right - vw - 2, (float)r.getY() + 10, vw + 2, 18), juce::Justification::centredRight, false);
-        if (mode == picking && s.top.length() > 1) {
-            g.setColour(p.sub);
-            g.setFont(L.sans(11.5f));
-            g.drawText("newest", juce::Rectangle<float>((float)right - vw - 2 - 60, (float)r.getY() + 10, 54, 18), juce::Justification::centredRight, false);
-        }
-    } else if (mode == picking) {
-        g.setColour(p.sub);
-        g.setFont(L.sans(11.5f));
-        g.drawText("from the vendor", juce::Rectangle<float>((float)right - 120, (float)r.getY() + 10, 120, 18), juce::Justification::centredRight, false);
-    }
-    const auto font = L.sans(12.0f, 600);
-    g.setFont(font);
-    const int sy = r.getY() + 29;
-    if (s.arrow) {
-        const juce::String a = s.status + " " + s.from, b = s.to;
-        const float wa = textW(font, a), wb = textW(font, b);
-        float x = (float)right - wb;
-        g.setColour(s.statusColour);
-        g.drawText(b, juce::Rectangle<float>(x, (float)sy, wb + 2, 17), juce::Justification::centredLeft, false);
-        x -= 18;
-        drawArrowRight(g, { x + 3, (float)sy + 3, 12, 11 }, s.statusColour);
-        x -= wa + 2;
-        g.drawText(a, juce::Rectangle<float>(x, (float)sy, wa + 2, 17), juce::Justification::centredLeft, false);
-        if (s.dot) { g.setColour(p.red); g.fillEllipse(x - 12, (float)sy + 5.5f, 7, 7); }
-    } else {
-        const float ws = textW(font, s.status);
-        const float maxW = (float)(right - textX - 150);
-        const float w = juce::jmin(ws + 2, maxW);
-        g.setColour(s.statusColour);
-        g.drawText(s.status, juce::Rectangle<float>((float)right - w, (float)sy, w, 17), juce::Justification::centredRight, true);
-        if (s.check) drawCheck(g, { (float)right - w - 16, (float)sy + 3, 12, 11 }, s.statusColour, 1.6f);
-        if (s.dot) { g.setColour(p.red); g.fillEllipse((float)right - w - 12, (float)sy + 5.5f, 7, 7); }
-    }
-
-    // the right column: checkbox while picking, progress bar while running
-    const auto col = juce::Rectangle<float>((float)(W - PAD - CHECK_COL), (float)r.getY(), (float)CHECK_COL, (float)ROW);
-    if (mode == picking) {
-        const bool on = ticked.count(it.id) && ticked.at(it.id);
-        paintCheckbox(g, { col.getRight() - 19, col.getCentreY() - 9.5f, 19, 19 }, on && s.selectable, s.selectable);
-    } else if (runStatus.count(it.id)) {
+    // footer: status left, newest version right
+    juce::String st = s.status;
+    juce::Colour sc = s.statusColour;
+    bool check = s.check, dot = s.dot;
+    if (mode != picking && mode != confirm && runStatus.count(it.id)) {
         const auto& rs = runStatus.at(it.id);
-        double v = rs.phase == ItemStatus::downloading ? juce::jmax(0.0, rs.progress)
-                 : (rs.phase == ItemStatus::done || rs.phase == ItemStatus::installing || rs.progress >= 1.0) ? 1.0 : 0.0;
-        if (rs.phase == ItemStatus::failed || rs.phase == ItemStatus::cancelled) v = 0.0;
-        const auto bar = juce::Rectangle<float>(col.getX(), col.getCentreY() - 3, col.getWidth(), 6);
-        g.setColour(p.barBg);
-        g.fillRoundedRectangle(bar, 3);
-        g.setColour(rs.phase == ItemStatus::done ? p.green : p.accent);
-        if (v > 0) g.fillRoundedRectangle(bar.withWidth((float)(bar.getWidth() * v)), 3);
-        if (rs.phase == ItemStatus::installing) {
-            const float ph = (float)((juce::Time::getMillisecondCounter() % 1200) / 1200.0);
-            g.setColour(juce::Colours::white.withAlpha(0.45f));
-            g.fillRoundedRectangle(bar.withWidth(16).withX(bar.getX() + (bar.getWidth() - 16) * ph), 3);
+        check = dot = false;
+        switch (rs.phase) {
+            case ItemStatus::waiting:     st = "Waiting"; sc = p.sub; break;
+            case ItemStatus::downloading: st = "Downloading " + juce::String(juce::roundToInt(juce::jmax(0.0, rs.progress) * 100)) + "%"; sc = p.accent; break;
+            case ItemStatus::installing:  st = runUninstall ? "Removing" + kEllipsis : "Working" + kEllipsis; sc = p.accent; break;
+            case ItemStatus::done:        st = runUninstall ? "Removed" : "Done"; sc = p.green; check = true; break;
+            case ItemStatus::failed:      st = "Didn't work"; sc = p.redText; break;
+            case ItemStatus::cancelled:   st = "Cancelled"; sc = p.sub; break;
         }
+    } else if (mode != picking && mode != confirm) { st = s.status; }
+    const float fy = r.getBottom() - 8 * k - 18 * k, fh = 18 * k, fx = r.getX() + 12 * k;
+    const auto sf = L.sans(juce::jmax(9.0f, 11.5f * k), 600);
+    const bool showVer = k >= 0.72f && s.top.isNotEmpty();
+    const auto mf = L.mono(juce::jmax(9.0f, 11.0f * k));
+    const float vw = showVer ? textW(mf, s.top) + 2 : 0.0f;
+    float x = fx;
+    if (dot) { g.setColour(p.red); g.fillEllipse(x, fy + fh / 2 - 3.5f * k, 7 * k, 7 * k); x += 12 * k; }
+    if (check) { drawCheck(g, { x, fy + fh / 2 - 5.5f * k, 12 * k, 11 * k }, sc, 1.6f); x += 16 * k; }
+    g.setColour(sc);
+    g.setFont(sf);
+    g.drawText(st, juce::Rectangle<float>(x, fy, r.getRight() - 10 * k - vw - 4 - x, fh), juce::Justification::centredLeft, true);
+    if (showVer) {
+        g.setColour(p.sub);
+        g.setFont(mf);
+        g.drawText(s.top, juce::Rectangle<float>(r.getRight() - 10 * k - vw, fy, vw, fh), juce::Justification::centredRight, false);
     }
 }
 
-void MainComponent::paintOverview(juce::Graphics& g, int y) {
-    // how many are installed, how many are up to date, how many have an update
+void MainComponent::paintBar(juce::Graphics& g, juce::Rectangle<int> r) {
     const auto& L = Look::get();
     const auto& p = L.pal();
-    int inst = 0, upd = 0, ok = 0;
-    for (auto i : shownItems()) {
-        const auto& it = snap.manifest.items[(size_t)i];
-        const auto iit = installed.find(it.id);
-        if (iit == installed.end() || !iit->second.present) continue;
-        inst++;
-        const auto s = rowState(it);
-        if (s.needed) upd++; else if (s.check) ok++;
+    const auto b = barSpec();
+    const auto box = r.toFloat();
+    g.setColour(p.green.withAlpha(L.isDark() ? 0.12f : 0.08f));
+    g.fillRoundedRectangle(box, 10.0f);
+    g.setColour(p.green);
+    g.drawRoundedRectangle(box.reduced(0.75f), 10.0f, 1.5f);
+    // the buttons, right to left
+    float right = (float)r.getRight() - 8;
+    const int dy = HEADER - mainScrollY;
+    for (auto& h : hits) {
+        if (h.region != 1 || (h.kind != barGo && h.kind != barLater && h.kind != barNotes)) continue;
+        const auto hr = h.r.toFloat();
+        if (h.kind == barGo) {
+            g.setColour((L.isDark() ? juce::Colour(0xff2f9a62) : juce::Colour(0xff2b8f5a)).withMultipliedAlpha(hoverKind == barGo ? 0.88f : 1.0f));
+            g.fillRoundedRectangle(hr, 7.0f);
+            g.setColour(juce::Colours::white);
+            g.setFont(L.sans(13.0f, 700));
+            g.drawText(b.goLabel, hr, juce::Justification::centred, false);
+        } else if (h.kind == barLater) {
+            g.setColour(hoverKind == barLater ? p.ink : p.sub);
+            g.setFont(L.sans(13.0f, 600));
+            g.drawText("Later", hr, juce::Justification::centred, false);
+        } else {
+            g.setColour(hoverKind == barNotes ? p.ink : p.green);
+            g.setFont(L.sans(13.0f, 600));
+            g.drawText("What's new", hr, juce::Justification::centred, false);
+        }
+        right = juce::jmin(right, hr.getX() - 4);
     }
-    const auto f = L.sans(11.5f, 700);
-    const juce::String a = juce::String(inst) + " installed", b = juce::String(ok) + " up to date",
-                       c = upd == 1 ? juce::String("1 update") : juce::String(upd) + " updates";
-    const juce::String sep = juce::String(juce::CharPointer_UTF8("   \xc2\xb7   "));
-    const float wc = textW(f, c), ws = textW(f, sep), wb = textW(f, b), wa = textW(f, a);
-    float x = (float)(W - PAD) - wc;
-    const float ty = (float)y + 12;
-    g.setFont(f);
-    g.setColour(upd > 0 ? p.redText : p.sub);
-    g.drawText(c, juce::Rectangle<float>(x, ty, wc + 2, 16), juce::Justification::centredLeft, false);
-    if (upd > 0) { g.setColour(p.red); g.fillEllipse(x - 11, ty + 4.5f, 7, 7); x -= 12; }
-    x -= ws; g.setColour(p.sub); g.drawText(sep, juce::Rectangle<float>(x, ty, ws + 2, 16), juce::Justification::centredLeft, false);
-    x -= wb; g.setColour(ok > 0 ? p.green : p.sub); g.drawText(b, juce::Rectangle<float>(x, ty, wb + 2, 16), juce::Justification::centredLeft, false);
-    x -= ws; g.setColour(p.sub); g.drawText(sep, juce::Rectangle<float>(x, ty, ws + 2, 16), juce::Justification::centredLeft, false);
-    x -= wa; g.setColour(p.ink); g.drawText(a, juce::Rectangle<float>(x, ty, wa + 2, 16), juce::Justification::centredLeft, false);
+    juce::ignoreUnused(dy);
+    float pgW = 0;
+    if (b.progress) {
+        pgW = 150;
+        const auto bar = juce::Rectangle<float>(box.getRight() - 16 - pgW, box.getCentreY() - 3, pgW, 6);
+        g.setColour(p.barBg); g.fillRoundedRectangle(bar, 3);
+        g.setColour(p.green);
+        if (b.indeterminate) {
+            const float ph = (float)((juce::Time::getMillisecondCounter() % 1100) / 1100.0);
+            const float tri = ph < 0.5f ? ph * 2 : (1 - ph) * 2;
+            g.fillRoundedRectangle(bar.withWidth(bar.getWidth() * 0.4f).withX(bar.getX() + bar.getWidth() * 0.6f * tri), 3);
+        } else g.fillRoundedRectangle(bar.withWidth((float)(bar.getWidth() * b.prog)), 3);
+        right = bar.getX() - 12;
+    }
+    const float tx = box.getX() + 14, tw = right - tx - 8;
+    const auto bf = L.sans(13.0f, 700), rf = L.sans(13.0f);
+    const float bw = textW(bf, b.bold);
+    g.setColour(p.ink);
+    g.setFont(bf);
+    g.drawText(b.bold, juce::Rectangle<float>(tx, box.getY(), juce::jmin(bw + 2, tw), box.getHeight()), juce::Justification::centredLeft, true);
+    if (tw > bw + 20) {
+        g.setFont(rf);
+        g.drawText(b.rest, juce::Rectangle<float>(tx + bw, box.getY(), tw - bw, box.getHeight()), juce::Justification::centredLeft, true);
+    }
+}
+
+void MainComponent::paintCards(juce::Graphics& g) {
+    const auto& L = Look::get();
+    const auto& p = L.pal();
+    const auto mr = mainRect();
+    juce::Graphics::ScopedSaveState ss(g);
+    g.reduceClipRegion(mr);
+    g.setOrigin(0, HEADER - mainScrollY);
+    if (!barBox.isEmpty()) paintBar(g, barBox);
+    for (auto& h : heads) {
+        g.setColour(p.sub);
+        g.setFont(L.sans(11.5f, 700));
+        g.drawText(h.title, h.r.getX(), h.r.getY() + 9, h.r.getWidth(), 16, juce::Justification::centredLeft, true);
+    }
+    for (auto& b : boxes) paintCard(g, b.item, b.r);
+    if (boxes.empty()) {
+        const juce::String q = searchBox.getText().trim();
+        g.setColour(p.ink);
+        g.setFont(L.sans(16.0f, 700));
+        const int cy = 90;
+        if (!q.isEmpty()) {
+            g.drawText("Nothing found for \"" + q + "\"", 0, cy, mr.getWidth(), 24, juce::Justification::centred, true);
+            g.setColour(p.sub);
+            g.setFont(L.sans(13.5f));
+            g.drawText("Try a shorter word, or search by what it does, for example \"eq\", \"noise\" or \"shortcuts\".", 0, cy + 28, mr.getWidth(), 22, juce::Justification::centred, true);
+        } else {
+            g.setColour(p.sub);
+            g.setFont(L.sans(13.5f));
+            g.drawText(snap.loading || detecting ? "Looking for what is available" + kEllipsis
+                       : snap.problem.isNotEmpty() ? snap.problem : juce::String("Nothing to show yet."), 40, cy, mr.getWidth() - 80, 44, juce::Justification::centred, true);
+        }
+    } else if (snap.problem.isNotEmpty() && mode == picking) {
+        g.setColour(p.redText);
+        g.setFont(L.sans(12.5f, 600));
+        g.drawFittedText(snap.problem, PAD, mainContentH - 6, mr.getWidth() - 2 * PAD, 34, juce::Justification::centredLeft, 2);
+    }
 }
 
 void MainComponent::paintHeader(juce::Graphics& g) {
     const auto& L = Look::get();
     const auto& p = L.pal();
-    if (auto* d = L.adaIcon()) d->drawWithin(g, { (float)PAD, 16, 42, 42 }, juce::RectanglePlacement::centred, 1.0f);
+    if (auto* d = L.appIcon()) d->drawWithin(g, { (float)PAD, 16, 42, 42 }, juce::RectanglePlacement::centred, 1.0f);
     g.setColour(p.ink);
     g.setFont(L.sans(21.0f, 700));
-    g.drawText("ADA", PAD + 56, 15, 300, 26, juce::Justification::centredLeft, false);
-    g.setColour(p.sub);
-    g.setFont(L.sans(12.5f));
-    g.drawText("Audiotools Deployment Assistant", PAD + 56, 40, 330, 18, juce::Justification::centredLeft, false);
-    const auto logo = L.logo();
-    if (logo.isValid()) g.drawImage(logo, headerLogoBox(), juce::RectanglePlacement::centred);
+    g.drawText("Assembler", 76, 16, 120, 42, juce::Justification::centredLeft, false);
     const bool canRefresh = mode != running && !offline;
-    drawRefresh(g, refreshBox().toFloat(), (hoverKind == refresh && canRefresh ? p.ink : p.sub).withMultipliedAlpha(canRefresh ? 1.0f : 0.4f));
-    g.setColour(p.line);
-    g.fillRect(0, HEADER - 1, W, 1);
-}
-
-void MainComponent::paintContent(juce::Graphics& g) {
-    const auto& L = Look::get();
-    const auto& p = L.pal();
-    int y = 0;
-    if (banner() != noBanner) { paintBanner(g, { PAD, y + 16, W - 2 * PAD, UPDATE_BOX - 16 }); y += UPDATE_BOX; }
-
-    bool first = true;
-    for (auto& s : sections()) {
+    drawRefresh(g, refreshRect().toFloat(), (hoverKind == refresh && canRefresh ? p.ink : p.sub).withMultipliedAlpha(canRefresh ? 1.0f : 0.4f));
+    // the search field
+    const auto sr = searchRect().toFloat();
+    const bool focus = searchBox.hasKeyboardFocus(true);
+    g.setColour(focus ? p.accent : p.line);
+    g.drawRoundedRectangle(sr.reduced(0.75f), 10.0f, 1.5f);
+    {
+        const auto c = (focus ? p.accent : p.sub);
+        const float mx = sr.getX() + 12, my = sr.getCentreY();
+        juce::Path m; m.addEllipse(mx, my - 7, 11, 11); m.startNewSubPath(mx + 9.5f, my + 3.5f); m.lineTo(mx + 14, my + 8);
+        g.setColour(c);
+        g.strokePath(m, juce::PathStrokeType(1.6f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+    }
+    if (searchBox.getText().isNotEmpty()) {
+        const auto cx = juce::Rectangle<float>(sr.getRight() - 32, sr.getY() + 7, 24, 24);
+        g.setColour(p.line); g.fillEllipse(cx);
         g.setColour(p.sub);
-        g.setFont(L.sans(11.5f, 700));
-        g.drawText(s.title, PAD, y + 12, 260, 16, juce::Justification::centredLeft, true);
-        if (first && mode == picking && !detecting) paintOverview(g, y);
-        first = false;
-        y += SECTION;
-        for (auto i : s.items) { paintRow(g, i, { 0, y, W, ROW }); y += ROW; }
+        const auto c = cx.getCentre();
+        juce::Path x; x.startNewSubPath(c.x - 4, c.y - 4); x.lineTo(c.x + 4, c.y + 4); x.startNewSubPath(c.x + 4, c.y - 4); x.lineTo(c.x - 4, c.y + 4);
+        g.strokePath(x, juce::PathStrokeType(1.5f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
     }
-    if (snap.problem.isNotEmpty() && mode == picking) {
-        g.setColour(p.redText);
-        g.setFont(L.sans(12.5f, 600));
-        g.drawFittedText(snap.problem, PAD, y + 4, W - 2 * PAD, PROBLEM - 8, juce::Justification::centredLeft, 2);
-        y += PROBLEM;
-    }
-
-    if (mode == picking) {
-        if (anyChips()) {
-            g.setColour(p.sub);
-            g.setFont(L.sans(11.5f, 700));
-            g.drawText("Plug-in formats", PAD, y + 12, 200, 16, juce::Justification::centredLeft, false);
-            y += SECTION;
-            const auto fh = formatsHere();
-            int lastX = PAD;
-            for (auto& h : hits) {
-                if (h.kind != chip) continue;
-                const juce::String f = fh[h.index];
-                const bool on = formats.count(f) > 0;
-                const auto r = h.r.toFloat();
-                g.setColour(on ? p.accent : p.line);
-                g.drawRoundedRectangle(r.reduced(0.6f), 7.0f, 1.2f);
-                if (on) { g.setColour(p.accent.withAlpha(L.isDark() ? 0.14f : 0.07f)); g.fillRoundedRectangle(r.reduced(1.0f), 6.5f); }
-                g.setColour(on ? p.accent : p.sub);
-                g.setFont(L.sans(12.5f, 700));
-                g.drawText(formatLabel(f), h.r, juce::Justification::centred, false);
-                lastX = h.r.getRight();
-            }
-            juce::StringArray plugins;
-            for (auto i : shownItems()) {
-                const auto& it = snap.manifest.items[(size_t)i];
-                if (it.isPlugin() && snap.knownFor(it) != nullptr) plugins.add(it.name);
-            }
-            g.setColour(p.sub);
-            g.setFont(L.sans(12.0f));
-            g.drawText("for " + plugins.joinIntoString(", "), lastX + 12, y + 4, W - PAD - lastX - 12, 26, juce::Justification::centredLeft, true);
-            y += CHIPS;
-        }
-        if (anyFiles()) {
-            g.setColour(p.sub);
-            g.setFont(L.sans(11.5f, 700));
-            g.drawText("Extras", PAD, y + 12, 200, 16, juce::Justification::centredLeft, false);
-            y += SECTION;
-            const char* titles[] = { "Back up my REAPER settings first", "Keep my own shortcuts when updating" };
-            const char* ids[] = { "backup", "keepkeys" };
-            for (int i = 0; i < 2; i++) {
-                const bool on = extrasOn.count(ids[i]) && extrasOn.at(ids[i]);
-                paintCheckbox(g, { (float)PAD, (float)y + 6.0f, 18, 18 }, on, true);
-                g.setColour(p.ink);
-                g.setFont(L.sans(13.5f));
-                g.drawText(titles[i], PAD + 30, y, W - 2 * PAD - 30 - 110, EXTRA, juce::Justification::centredLeft, true);
-                y += EXTRA;
-            }
-        }
-    } else {
-        g.setColour(p.sub);
-        g.setFont(L.sans(13.0f));
-        g.drawText(mode == running ? "Quit your DAW first. ADA installs one item after the other." : doneLine,
-                   PAD, y + 6, W - 2 * PAD, 30, juce::Justification::centredLeft, true);
-    }
-}
-
-void MainComponent::paintActionBar(juce::Graphics& g, int y) {
-    const auto& L = Look::get();
-    const auto& p = L.pal();
-    g.setColour(p.line);
-    g.fillRect(0, y, W, 1);
-    juce::String left;
-    if (hoverKind != none && hoverKind != button)
-        for (auto& h : hits) if (h.kind == hoverKind && h.index == hoverIndex) left = hintFor(h);
-    if (left.isEmpty()) {
-        if (mode == running) left = runLine;
-        else if (mode == finished) left = {};
-        else if (pickedCount() > 0) {
-            const double mb = (double)pickedBytes() / (1024.0 * 1024.0);
-            left = mb >= 1.0 ? "Download about " + juce::String(juce::roundToInt(mb)) + " MB" + kDot + "needs internet"
-                             : juce::String("Needs internet");
-        } else if (!detecting && !snap.loading) left = "Everything is up to date.";
+    // the school: logo top right with its caption underneath
+    const auto logo = L.logo();
+    if (logo.isValid()) {
+        const float h = 34.0f, w = h * (float)logo.getWidth() / (float)logo.getHeight();
+        g.drawImage(logo, juce::Rectangle<float>((float)(getWidth() - PAD) - w, 11, w, h), juce::RectanglePlacement::centred);
     }
     g.setColour(p.sub);
-    g.setFont(L.sans(12.0f));
-    g.drawFittedText(left, PAD, y + 8, W - 2 * PAD - 186, ACTION - 16, juce::Justification::centredLeft, 3, 1.0f);
-    for (auto& h : hits) {
-        if (h.kind != button) continue;
-        juce::String label;
-        bool primary = true, enabled = true;
-        if (mode == running) { label = "Cancel"; primary = false; }
-        else if (mode == finished) label = "Done";
-        else {
-            const int n = pickedCount();
-            label = n == 1 ? "Install 1 item" : n > 1 ? "Install " + juce::String(n) + " items" : "Nothing to install";
-            enabled = n > 0;
-        }
-        const auto r = h.r.toFloat();
-        if (primary) {
-            g.setColour(p.accent.withMultipliedAlpha(enabled ? (hoverKind == button ? 0.88f : 1.0f) : 0.35f));
-            g.fillRoundedRectangle(r, 8.0f);
-            g.setColour(juce::Colours::white.withMultipliedAlpha(enabled ? 1.0f : 0.8f));
-        } else {
-            g.setColour(p.line);
-            g.drawRoundedRectangle(r.reduced(0.6f), 8.0f, 1.2f);
-            g.setColour(p.ink);
-        }
-        g.setFont(L.sans(14.0f, 700));
-        g.drawText(label, h.r, juce::Justification::centred, false);
-    }
+    g.setFont(L.sans(11.0f));
+    g.drawText("Audiotools Assembler for HTL Spengergasse", getWidth() - PAD - 300, 50, 300, 14, juce::Justification::centredRight, false);
+    g.setColour(p.line);
+    g.fillRect(0, HEADER - 1, getWidth(), 1);
 }
 
-void MainComponent::paintFooter(juce::Graphics& g, juce::Rectangle<int> r) {
+void MainComponent::paintFooter(juce::Graphics& g) {
     const auto& L = Look::get();
     const auto& p = L.pal();
+    const int fy = getHeight() - FOOTER;
     g.setColour(p.line);
-    g.fillRect(r.getX(), r.getY(), r.getWidth(), 1);
+    g.fillRect(0, fy, getWidth(), 1);
     g.setFont(L.sans(11.5f));
     g.setColour(p.sub);
-    g.drawText("V " ADA_VERSION_SHOWN " - developed with AI assistance", PAD, r.getY() + 1, 300, r.getHeight() - 1, juce::Justification::centredLeft, false);
-    // the school at the right edge (its logo sits in the header, top right)
-    const juce::String school = "HTL Spengergasse";
-    g.setColour(hoverKind == site ? p.ink : p.sub);
-    const float sw = textW(L.sans(11.5f), school);
-    const float sx = (float)(W - PAD) - sw;
-    g.drawText(school, juce::Rectangle<float>(sx, (float)r.getY() + 1, sw + 2, (float)r.getHeight() - 1), juce::Justification::centredLeft, false);
-    for (auto& h : hits) if (h.kind == site) h.r = juce::Rectangle<int>((int)sx, r.getY() + 6, (int)(W - PAD - sx), 22);
+    g.drawText("V " ADA_VERSION_SHOWN " - developed with AI assistance", PAD, fy + 1, 320, FOOTER - 1, juce::Justification::centredLeft, false);
 
-    // ADA's own update note, exactly like in the tools: light red dot, blinking, left of the school's name
+    const juce::String school = "HTL Spengergasse";
+    const float sw = textW(L.sans(11.5f), school);
+    const float sx = (float)(getWidth() - PAD) - sw;
+    g.setColour(hoverKind == site ? p.ink : p.sub);
+    g.drawText(school, juce::Rectangle<float>(sx, (float)fy + 1, sw + 2, (float)FOOTER - 1), juce::Justification::centredLeft, false);
+    for (auto& h : hits) if (h.kind == site) h.r = { (int)sx - 4, fy + 6, (int)sw + 8, 22 };
+
     juce::String txt;
-    SelfUpdate::State st = SelfUpdate::upToDate;
+    juce::Colour col = p.ink;
+    enum { nothing, okMark, blink, ring, solid } style = nothing;
+    bool clickable = false;
     if (self) {
-        st = self->state();
         const juce::String v = shownVersion(self->tag());
-        switch (st) {
-            case SelfUpdate::newerOut:    txt = "ADA " + v + " is out"; break;
-            case SelfUpdate::downloading: txt = "Downloading " + v + kEllipsis + " " + juce::String(juce::roundToInt(juce::jmax(0.0, self->progress()) * 100)) + "%"; break;
-            case SelfUpdate::installing:  txt = "Installing " + v + kEllipsis; break;
-            case SelfUpdate::failed:      txt = "Update failed"; break;
+        switch (self->state()) {
+            case SelfUpdate::upToDate:    txt = "Assembler is up to date"; col = p.sub; style = okMark; break;
+            case SelfUpdate::newerOut:    txt = "Assembler " + v + " is out"; style = blink; clickable = true; break;
+            case SelfUpdate::downloading: txt = "Downloading " + v + kEllipsis + " " + juce::String(juce::roundToInt(juce::jmax(0.0, self->progress()) * 100)) + "%"; style = ring; break;
+            case SelfUpdate::downloaded:  txt = v + " downloaded"; style = solid; clickable = true; break;
+            case SelfUpdate::installing:  txt = "Installing " + v + kEllipsis; style = ring; break;
+            case SelfUpdate::failed:      txt = "Update failed"; col = p.redText; style = solid; clickable = true; break;
             default: break;
         }
     }
-    for (auto& h : hits) if (h.kind == updateNote) h.r = {};
-    if (txt.isNotEmpty()) {
-        const float tw = textW(L.sans(11.5f), txt);
-        const float tx = sx - 22 - tw;
-        g.setColour(p.redText);
-        g.drawText(txt, juce::Rectangle<float>(tx, (float)r.getY() + 1, tw + 2, (float)r.getHeight() - 1), juce::Justification::centredLeft, false);
-        const juce::Rectangle<float> dot(tx - 12, (float)r.getCentreY() - 3.5f, 7, 7);
-        if (st == SelfUpdate::downloading || st == SelfUpdate::installing) { g.setColour(p.red); g.drawEllipse(dot.expanded(0.5f), 1.4f); }
-        else if (blinkOn || st == SelfUpdate::failed) { g.setColour(p.red); g.fillEllipse(dot); }
-        for (auto& h : hits) if (h.kind == updateNote) h.r = juce::Rectangle<int>((int)dot.getX() - 4, r.getY() + 6, (int)(tw + 20), 22);
-    }
+    for (auto& h : hits) if (h.kind == updNote) h.r = {};
+    if (txt.isEmpty()) return;
+    const auto f = L.sans(11.5f, style == okMark ? 400 : 600);
+    const float tw = textW(f, txt);
+    const float mark = style == nothing ? 0.0f : 15.0f;
+    const float tx = sx - 22 - tw;
+    g.setColour(col);
+    g.setFont(f);
+    g.drawText(txt, juce::Rectangle<float>(tx, (float)fy + 1, tw + 2, (float)FOOTER - 1), juce::Justification::centredLeft, false);
+    const float cy = (float)fy + FOOTER / 2.0f + 0.5f;
+    if (style == okMark) drawCheck(g, { tx - mark, cy - 5.5f, 12, 11 }, p.green, 1.6f);
+    else if (style == ring) { g.setColour(p.red); g.drawEllipse(tx - 13.0f, cy - 4.0f, 8, 8, 1.5f); }
+    else if (style == solid || (style == blink && blinkOn)) { g.setColour(p.red); g.fillEllipse(tx - 13.0f, cy - 4.0f, 8, 8); }
+    if (clickable) for (auto& h : hits) if (h.kind == updNote) h.r = { (int)(tx - mark - 4), fy + 6, (int)(tw + mark + 12), 22 };
 }
 
 void MainComponent::paint(juce::Graphics& g) {
     const auto& p = Look::get().pal();
     g.fillAll(p.bg);
     paintHeader(g);
-    {
-        juce::Graphics::ScopedSaveState ss(g);
-        g.reduceClipRegion(0, HEADER, W, viewH);
-        g.setOrigin(0, HEADER - scrollY);
-        paintContent(g);
-    }
-    if (contentH > viewH && viewH > 0) {
-        // a thin scroll bar at the right edge
-        const float frac = (float)viewH / (float)contentH;
-        const float h = juce::jmax(30.0f, viewH * frac);
-        const float y = HEADER + (viewH - h) * ((float)scrollY / (float)juce::jmax(1, contentH - viewH));
+    paintCards(g);
+    // a thin scroll bar for the cards when more apps are added than fit
+    const auto mr = mainRect();
+    if (mainContentH > mr.getHeight() && mr.getHeight() > 0) {
+        const float frac = (float)mr.getHeight() / (float)mainContentH;
+        const float h = juce::jmax(30.0f, mr.getHeight() * frac);
+        const float y = (float)mr.getY() + (mr.getHeight() - h) * ((float)mainScrollY / (float)juce::jmax(1, mainContentH - mr.getHeight()));
         g.setColour(p.sub.withAlpha(0.35f));
-        g.fillRoundedRectangle((float)W - 7, y + 3, 4, h - 6, 2);
-        // a line under the header and a soft edge show that there's more
-        g.setColour(p.line);
-        if (scrollY > 0) g.fillRect(0, HEADER, W, 1);
+        g.fillRoundedRectangle((float)mr.getRight() - 8, y + 3, 4, h - 6, 2);
     }
-    paintActionBar(g, HEADER + viewH);
-    paintFooter(g, { 0, HEADER + viewH + ACTION, W, FOOTER });
+    paintSide(g);
+    paintFooter(g);
 }
 
-// ---- hints (the line left of the button shows what the mouse points at - no pop-ups) ---------------------------------
+// ---- the side panel ------------------------------------------------------------------------------------------------------
 
-juce::String MainComponent::hintFor(const Hit& h) const {
-    switch (h.kind) {
-        case qicon:   return "Click to switch the look: System, Dark or Light (now: " + Look::get().modeName() + ").";
-        case refresh: return "Look again for the newest versions.";
-        case row: {
-            if (h.index < 0 || h.index >= (int)snap.manifest.items.size() || mode != picking) return {};
-            const auto& it = snap.manifest.items[(size_t)h.index];
-            juce::String more;
-            if (it.isFiles()) more = " ADA copies Bernd's files into REAPER's folders.";
-            else if (it.source == "url") more = " ADA downloads it from the vendor's website.";
-            return "Click to pick or unpick " + it.name + "." + more + " Right-click: more.";
+void MainComponent::paintSide(juce::Graphics& g) {
+    const auto& p = Look::get().pal();
+    const auto sr = sideRect();
+    g.setColour(p.line);
+    g.fillRect(sr.getX(), sr.getY(), 1, sr.getHeight());
+    sideContent(&g);
+}
+
+int MainComponent::currentQueueIndex() const {
+    int firstWaiting = -1, last = 0;
+    for (int i = 0; i < (int)runQueue.size(); i++) {
+        const auto f = runStatus.find(runQueue[(size_t)i]);
+        if (f == runStatus.end()) continue;
+        if (f->second.phase == ItemStatus::downloading || f->second.phase == ItemStatus::installing) return i;
+        if (f->second.phase == ItemStatus::waiting && firstWaiting < 0) firstWaiting = i;
+        if (f->second.phase == ItemStatus::done || f->second.phase == ItemStatus::failed) last = i;
+    }
+    return firstWaiting >= 0 ? firstWaiting : last;
+}
+
+void MainComponent::sideContent(juce::Graphics* g) {
+    const auto& L = Look::get();
+    const auto& p = L.pal();
+    const auto sr = sideRect();
+    const int x0 = sr.getX(), px = x0 + PAD, pw = SIDE_W - 2 * PAD;
+    const auto add = [&](juce::Rectangle<int> r, Kind k, int idx, int region = 0) { if (g == nullptr) hits.push_back({ r, k, idx, region }); };
+    const bool rm = scope == rmScope, choosing = mode == picking, confirming = mode == confirm;
+    const auto pk = picked();
+    const int n = (int)pk.size();
+    if (g == nullptr) stepKeys.clear();
+
+    int failed = 0;
+    for (auto& [id, s] : runStatus) if (s.phase == ItemStatus::failed) failed++;
+
+    // ---- the words on top
+    juce::String ttl, lead;
+    const auto mb = [&] { return juce::jmax(1, juce::roundToInt((double)pickedBytes() / (1024.0 * 1024.0))); };
+    if (confirming) { ttl = "Remove " + juce::String(n) + (n == 1 ? " item" : " items") + " from this computer?"; lead = "Assembler saves a backup first. Your presets, projects and settings stay."; }
+    else if (choosing && rm) { ttl = n ? juce::String(n) + (n == 1 ? " item" : " items") + " to uninstall" : juce::String("Pick what to remove");
+                               lead = n ? "Your own settings and projects stay." : "Tick the installed items you want to remove."; }
+    else if (choosing && scope == updScope) { ttl = n ? juce::String(n) + (n == 1 ? " update" : " updates") + " ready" : juce::String("Everything is up to date");
+                                              lead = n ? "Download about " + juce::String(mb()) + " MB" + kDot + "needs internet" : juce::String("No updates right now."); }
+    else if (choosing) { ttl = n ? juce::String(n) + (n == 1 ? " item" : " items") + " ready to install" : juce::String("Everything is up to date");
+                         lead = n ? "Download about " + juce::String(mb()) + " MB" + kDot + "needs internet" : juce::String("Nothing to do right now."); }
+    else if (mode == running) { ttl = "Step " + juce::String(currentQueueIndex() + 1) + " of " + juce::String((int)runQueue.size());
+                                lead = "Please keep Assembler open. You can watch what happens here."; }
+    else if (mode == after) { ttl = runUninstall ? "Removed. One thing is left." : "Installed. A few things are left.";
+                              lead = runUninstall ? "Do this so your DAW forgets what you removed." : "Do these in order. Assembler ticks what it can see itself."; }
+    else { ttl = failed ? "Some steps didn't work" : runUninstall ? "All removed" : "All done";
+           lead = failed ? "Details are in the log: " + logPlace()
+                         : runUninstall ? "Everything you picked was removed from this computer." : "Everything you picked is installed. Open your DAW and have fun."; }
+
+    int y = sr.getY();
+    if (choosing) {
+        y += 14;
+        const char* names[] = { "Selected", "Update all", "Install all", "Uninstall" };
+        const float segW = (float)pw / 4.0f;
+        const juce::Rectangle<float> box((float)px, (float)y, (float)pw, 30.0f);
+        if (g != nullptr) {
+            g->setColour(p.line);
+            g->drawRoundedRectangle(box.reduced(0.6f), 8.0f, 1.2f);
+            juce::Graphics::ScopedSaveState ss(*g);
+            juce::Path clip; clip.addRoundedRectangle(box.reduced(0.6f), 7.5f);
+            g->reduceClipRegion(clip, {});
+            for (int i = 0; i < 4; i++) {
+                const juce::Rectangle<float> seg((float)px + i * segW, (float)y, segW, 30.0f);
+                const bool act = (int)scope == i;
+                if (act) { g->setColour(i == 3 ? p.redText : p.accent); g->fillRect(seg); }
+                else if (i > 0 && (int)scope != i - 1) { g->setColour(p.line); g->fillRect(seg.getX(), seg.getY(), 1.0f, seg.getHeight()); }
+                g->setColour(act ? juce::Colours::white : hoverKind == scopeBtn && hoverIndex == i ? p.ink : p.sub);
+                g->setFont(L.sans(12.0f, 700));
+                g->drawText(names[i], seg, juce::Justification::centred, false);
+            }
         }
-        case chip: return formatHint(formatsHere()[h.index]) + " Applies to the dmajorsound plug-ins.";
-        case extra:
-            return h.index == 0 ? "Before Bernd's files go in, ADA saves your REAPER settings as a zip in Documents/ADA Backups."
-                                : "When Bernd's shortcuts use a key you have set up yourself, your own shortcut stays.";
-        case updateNote:
-            if (!self) return {};
-            if (self->state() == SelfUpdate::failed) return "The update didn't work: " + self->error() + ". Click to try again.";
-            return "ADA " + shownVersion(self->tag()) + " is out. Click to download and install it - ADA starts again by itself.";
-        case site: return "Open spengergasse.at.";
-        case bannerUpdate:
-            return banner() == bernd ? "Picks everything that is new or has an update, and installs it."
-                                     : "Downloads the new ADA and puts it in place. ADA starts again by itself.";
-        case bannerLater: return "Hide this until ADA starts again.";
-        case bannerNotes: return banner() == bernd ? "What Bernd changed." : "Open the release page: what's new in this version.";
-        default: return {};
+        for (int i = 0; i < 4; i++) add({ px + (int)(i * segW), y, (int)segW, 30 }, scopeBtn, i);
+        y += 30 + 14;
+    } else y += 18;
+    y += (int)para(g, ttl, 17.0f, p.ink, (float)px, (float)y, (float)pw, true) + 3;
+    y += (int)para(g, lead, 12.5f, p.sub, (float)px, (float)y, (float)pw) + 12;
+    const int listTop = y;
+
+    // ---- the block at the bottom (its height first)
+    const juce::String goodText = "Assembler removes only what it installed. A backup of your REAPER settings is saved first.";
+    const juce::String hintText = !n && choosing ? juce::String()
+        : choosing ? (rm ? "Quit your DAW first. Assembler asks once more before it removes anything."
+                         : "Quit your DAW first. Assembler installs one item after the other and tells you what to do.")
+        : mode == after ? "Click a step when you have done it. You can close Assembler and come back later." : juce::String();
+    const bool hasHint = choosing || mode == after;
+    const int hintH = hasHint ? juce::jmax(32, (int)para(nullptr, hintText, 12.0f, p.sub, 0, 0, (float)pw)) : 0;
+    int bh = 10 + 12 + 38 + 14;
+    if (hasHint) bh += hintH + 8;
+    if (choosing && !rm) { if (anyChips()) bh += 10 + 18 + 26; if (anyFiles()) bh += 10 + 56; }
+    if (choosing && rm) bh += 10 + 18 + (int)para(nullptr, goodText, 12.5f, p.sub, 0, 0, (float)pw);
+    const int by = juce::jmax(listTop + 60, sr.getBottom() - bh);
+
+    int yy = by;
+    if (choosing && !rm) {
+        if (anyChips()) {
+            yy += 10;
+            if (g != nullptr) { g->setColour(p.sub); g->setFont(L.sans(11.5f, 700)); g->drawText("Plug-in formats", px, yy, pw, 18, juce::Justification::centredLeft, false); }
+            yy += 18;
+            const auto fh = formatsHere();
+            int cx = px;
+            for (int i = 0; i < fh.size(); i++) {
+                const juce::Rectangle<int> r(cx, yy, 62, 26);
+                add(r, chip, i);
+                if (g != nullptr) {
+                    const bool on = formats.count(fh[i]) > 0;
+                    g->setColour(on ? p.accent : p.line);
+                    g->drawRoundedRectangle(r.toFloat().reduced(0.6f), 7.0f, 1.2f);
+                    if (on) { g->setColour(p.accent.withAlpha(L.isDark() ? 0.14f : 0.07f)); g->fillRoundedRectangle(r.toFloat().reduced(1.0f), 6.5f); }
+                    g->setColour(on ? p.accent : p.sub);
+                    g->setFont(L.sans(12.5f, 700));
+                    g->drawText(formatLabel(fh[i]), r, juce::Justification::centred, false);
+                }
+                cx += 70;
+            }
+            yy += 26;
+        }
+        if (anyFiles()) {
+            yy += 10;
+            const char* titles[] = { "Back up my REAPER settings first", "Keep my own shortcuts when updating" };
+            const char* ids[] = { "backup", "keepkeys" };
+            for (int i = 0; i < 2; i++) {
+                add({ px, yy, pw, 28 }, extra, i);
+                if (g != nullptr) {
+                    paintCheckbox(*g, { (float)px, (float)yy + 4, 20, 20 }, extrasOn.count(ids[i]) && extrasOn.at(ids[i]), true, false);
+                    g->setColour(p.ink);
+                    g->setFont(L.sans(13.0f));
+                    g->drawText(titles[i], px + 30, yy, pw - 30, 28, juce::Justification::centredLeft, true);
+                }
+                yy += 28;
+            }
+        }
+    } else if (choosing && rm) {
+        yy += 10;
+        if (g != nullptr) { g->setColour(p.sub); g->setFont(L.sans(11.5f, 700)); g->drawText("Good to know", px, yy, pw, 18, juce::Justification::centredLeft, false); }
+        yy += 18;
+        yy += (int)para(g, goodText, 12.5f, p.sub, (float)px, (float)yy, (float)pw);
+    }
+    // the action area
+    yy += 10;
+    if (g != nullptr) { g->setColour(p.line); g->fillRect(x0 + 1, yy, SIDE_W - 1, 1); }
+    yy += 12;
+    if (hasHint) { para(g, hintText, 12.0f, p.sub, (float)px, (float)yy, (float)pw); yy += hintH + 8; }
+    const auto button = [&](juce::Rectangle<int> r, const juce::String& label, int style, bool enabled, Kind k) {
+        add(r, k, 0);
+        if (g == nullptr) return;
+        const auto fr = r.toFloat();
+        const bool hov = hoverKind == k && enabled;
+        if (style == 1) {
+            g->setColour(p.line); g->drawRoundedRectangle(fr.reduced(0.6f), 8.0f, 1.2f);
+            g->setColour(p.ink.withMultipliedAlpha(hov ? 0.8f : 1.0f));
+        } else {
+            g->setColour((style == 2 ? p.redText : p.accent).withMultipliedAlpha(enabled ? (hov ? 0.88f : 1.0f) : 0.35f));
+            g->fillRoundedRectangle(fr, 8.0f);
+            g->setColour(juce::Colours::white.withMultipliedAlpha(enabled ? 1.0f : 0.8f));
+        }
+        g->setFont(L.sans(14.0f, 700));
+        g->drawText(label, r, juce::Justification::centred, false);
+    };
+    const juce::Rectangle<int> full(px, yy, pw, 38);
+    if (confirming) {
+        const int hw = (pw - 10) / 2;
+        button({ px, yy, hw, 38 }, "Cancel", 1, true, backBtn);
+        button({ px + hw + 10, yy, hw, 38 }, "Uninstall", 2, true, goBtn);
+    } else if (choosing) {
+        const juce::String lbl = !n ? (rm ? "Nothing to uninstall" : scope == updScope ? "No updates" : "Nothing to install")
+            : rm ? "Uninstall " + juce::String(n) + (n == 1 ? " item" : " items")
+            : scope == updScope ? "Update " + juce::String(n) + (n == 1 ? " item" : " items")
+            : scope == allScope ? "Assemble all " + juce::String(n)
+            : "Assemble " + juce::String(n) + (n == 1 ? " item" : " items");
+        button(full, lbl, rm ? 2 : 0, n > 0, goBtn);
+    } else if (mode == running) button(full, "Cancel", 1, true, goBtn);
+    else if (mode == after) button(full, "Finish", 0, true, goBtn);
+    else if (failed) {
+        const int hw = (pw - 10) / 2;
+        button({ px, yy, hw, 38 }, "Show files", 1, true, showFiles);
+        button({ px + hw + 10, yy, hw, 38 }, "Back to the list", 0, true, goBtn);
+    } else button(full, "Back to the list", 0, true, goBtn);
+
+    // ---- the scrolling middle
+    sideList = { x0 + 1, listTop, SIDE_W - 1, juce::jmax(0, by - listTop - 4) };
+    if (g != nullptr) { g->saveState(); g->reduceClipRegion(sideList); g->setOrigin(0, -sideScrollY); }
+    int cy = listTop;
+    const auto itemOf = [&](const juce::String& id) -> const ItemDef* { return snap.item(id); };
+
+    // one row: thumbnail, name, what it is, a word on the right
+    const auto miniRow = [&](const ItemDef& it, const juce::String& detail, const juce::String& stText, juce::Colour stCol, bool check, bool now, juce::Colour detailCol, bool dim) {
+        const float stW = stText.isNotEmpty() ? textW(L.sans(12.0f, 600), stText) + (check ? 17.0f : 0.0f) + 8.0f : 0.0f;
+        const float tx = (float)px + 40, tw = (float)pw - 40 - stW;
+        const float dh = detail.isEmpty() ? 0.0f : para(nullptr, detail, 12.0f, p.sub, 0, 0, tw);
+        const int h = juce::jmax(46, (int)(8 + 17 + dh + 9));
+        if (g != nullptr) {
+            if (now) { g->setColour(p.accent.withAlpha(L.isDark() ? 0.14f : 0.07f)); g->fillRect(x0 + 1, cy, SIDE_W - 1, h); }
+            else { g->setColour(p.line); g->fillRect(px, cy + h - 1, pw, 1); }
+            paintThumb(*g, it, { (float)px, (float)cy + 8, 30, 30 }, 8.0f);
+            g->setColour(dim ? p.sub : p.ink);
+            g->setFont(L.sans(13.0f, 700));
+            g->drawText(it.name, juce::Rectangle<float>(tx, (float)cy + 8, tw, 17), juce::Justification::centredLeft, true);
+            if (detail.isNotEmpty()) para(g, detail, 12.0f, detailCol, tx, (float)cy + 25, tw);
+            if (stText.isNotEmpty()) {
+                g->setColour(stCol);
+                g->setFont(L.sans(12.0f, 600));
+                g->drawText(stText, juce::Rectangle<float>((float)(px + pw) - stW + 8, (float)cy + 8, stW - 8, 17), juce::Justification::centredRight, false);
+                if (check) drawCheck(*g, { (float)(px + pw) - stW + 8 - 16, (float)cy + 11, 12, 11 }, stCol, 1.6f);
+            }
+        }
+        cy += h;
+    };
+
+    if (choosing || confirming) {
+        for (auto i : pk) {
+            const auto& it = snap.manifest.items[(size_t)i];
+            miniRow(it, (rm || confirming) ? removeText(it) : beforeText(it), {}, p.sub, false, false, p.sub, false);
+        }
+    } else if (mode == running) {
+        const int ci = currentQueueIndex();
+        const ItemDef* cur = ci >= 0 && ci < (int)runQueue.size() ? itemOf(runQueue[(size_t)ci]) : nullptr;
+        if (cur != nullptr) {
+            const auto f = runStatus.find(cur->id);
+            const ItemStatus rs = f == runStatus.end() ? ItemStatus() : f->second;
+            juce::String phase = "Waiting" + kEllipsis;
+            double v = 0.0; bool busy = false;
+            if (rs.phase == ItemStatus::downloading) { phase = "Downloading" + kEllipsis + (rs.progress >= 0 ? " " + juce::String(juce::roundToInt(rs.progress * 100)) + "%" : juce::String()); v = juce::jmax(0.0, rs.progress); }
+            else if (rs.phase == ItemStatus::installing) { phase = runUninstall ? "Removing" + kEllipsis : "Installing" + kEllipsis; v = 1.0; busy = true; }
+            else if (rs.phase == ItemStatus::done) { phase = runUninstall ? "Removed" : "Done"; v = 1.0; }
+            const juce::String say = runUninstall ? removeText(*cur) : beforeText(*cur);
+            const int sayH = (int)para(nullptr, say, 12.5f, p.ink, 0, 0, (float)(pw - 28));
+            const int ch = 14 + 48 + 12 + 6 + 11 + 17 + sayH + 14;
+            const int top = cy + 14;
+            if (g != nullptr) {
+                g->setColour(p.accent);
+                g->drawRoundedRectangle(juce::Rectangle<float>((float)px, (float)top, (float)pw, (float)ch).reduced(0.75f), 12.0f, 1.5f);
+                paintThumb(*g, *cur, { (float)px + 14, (float)top + 14, 48, 48 }, 11.0f);
+                g->setColour(p.ink); g->setFont(L.sans(15.0f, 700));
+                g->drawText(cur->name, px + 14 + 60, top + 14 + 5, pw - 28 - 60, 20, juce::Justification::centredLeft, true);
+                g->setColour(p.accent); g->setFont(L.sans(12.5f, 600));
+                g->drawText(phase, px + 14 + 60, top + 14 + 25, pw - 28 - 60, 17, juce::Justification::centredLeft, true);
+                const juce::Rectangle<float> bar((float)px + 14, (float)top + 14 + 48 + 12, (float)pw - 28, 6);
+                g->setColour(p.barBg); g->fillRoundedRectangle(bar, 3);
+                g->setColour(p.accent); g->fillRoundedRectangle(bar.withWidth((float)(bar.getWidth() * v)), 3);
+                if (busy) {
+                    const float ph = (float)((juce::Time::getMillisecondCounter() % 1200) / 1200.0);
+                    g->setColour(juce::Colours::white.withAlpha(0.45f));
+                    g->fillRoundedRectangle(bar.withWidth(16).withX(bar.getX() + (bar.getWidth() - 16) * ph), 3);
+                }
+                g->setColour(p.sub); g->setFont(L.sans(11.5f, 700));
+                g->drawText("WHAT HAPPENS", px + 14, top + 14 + 48 + 12 + 6 + 11, pw - 28, 16, juce::Justification::centredLeft, false);
+                para(g, say, 12.5f, p.ink, (float)px + 14, (float)top + 14 + 48 + 12 + 6 + 11 + 17, (float)(pw - 28));
+            }
+            cy = top + ch + 12;
+        }
+        for (auto& id : runQueue) {
+            const ItemDef* it = itemOf(id);
+            if (it == nullptr) continue;
+            const auto f = runStatus.find(id);
+            const auto ph = f == runStatus.end() ? ItemStatus::waiting : f->second.phase;
+            if (ph == ItemStatus::done) miniRow(*it, it->what, "Done", p.green, true, false, p.sub, false);
+            else if (ph == ItemStatus::downloading || ph == ItemStatus::installing) miniRow(*it, it->what, "Now", p.accent, false, true, p.sub, false);
+            else if (ph == ItemStatus::failed) miniRow(*it, f->second.note, "Didn't work", p.redText, false, false, p.redText, false);
+            else if (ph == ItemStatus::cancelled) miniRow(*it, it->what, "Cancelled", p.sub, false, false, p.sub, true);
+            else miniRow(*it, it->what, "Waiting", p.sub, false, false, p.sub, true);
+        }
+    } else if (mode == after) {
+        std::vector<const ItemDef*> guided;
+        bool rea = false, scan = false;
+        for (auto& id : runQueue) {
+            const auto f = runStatus.find(id);
+            const ItemDef* it = itemOf(id);
+            if (it == nullptr || f == runStatus.end() || f->second.phase != ItemStatus::done) continue;
+            if (!runUninstall && guideFor(id) != nullptr) guided.push_back(it);
+            if (it->isFiles() || it->installType == "dylib" || it->installType == "dll") rea = true;
+            if (it->isPlugin()) scan = true;
+        }
+        const auto step = [&](const juce::String& key, int number, const juce::String& title, const juce::String& detail, bool done) {
+            const float th = para(nullptr, title, 13.0f, p.ink, 0, 0, (float)(pw - 32));
+            const float dh = detail.isEmpty() ? 0.0f : para(nullptr, detail, 12.0f, p.sub, 0, 0, (float)(pw - 32));
+            const int h = juce::jmax(22, (int)(th + dh)) + 10;
+            if (g == nullptr) { add({ px, cy, pw, h }, stepBtn, (int)stepKeys.size(), 2); stepKeys.push_back(key); }
+            else {
+                const juce::Rectangle<float> c((float)px, (float)cy + 5, 22, 22);
+                if (done) { g->setColour(p.green); g->fillEllipse(c); drawCheck(*g, c.reduced(5.5f), juce::Colours::white, 1.8f); }
+                else { g->setColour(p.sub); g->drawEllipse(c.reduced(0.75f), 1.5f); g->setFont(L.sans(12.0f, 700)); g->drawText(juce::String(number), c, juce::Justification::centred, false); }
+                para(g, title, 13.0f, done ? p.sub : p.ink, (float)px + 32, (float)cy + 5, (float)(pw - 32));
+                if (detail.isNotEmpty()) para(g, detail, 12.0f, p.sub, (float)px + 32, (float)cy + 5 + th, (float)(pw - 32));
+            }
+            cy += h;
+        };
+        const auto groupHead = [&](const ItemDef* it, const juce::String& title) {
+            cy += 14;
+            if (g != nullptr) {
+                const juce::Rectangle<float> t((float)px, (float)cy, 22, 22);
+                if (it != nullptr) paintThumb(*g, *it, t, 6.0f);
+                else { g->setColour(p.line); g->fillRoundedRectangle(t, 6.0f); drawBoxGlyph(*g, t, p.sub); }
+                g->setColour(p.ink); g->setFont(L.sans(12.5f, 700));
+                g->drawText(title, px + 30, cy, pw - 30, 22, juce::Justification::centredLeft, true);
+            }
+            cy += 24;
+        };
+        for (auto* it : guided) {
+            const Guide& gd = *guideFor(it->id);
+            groupHead(it, gd.title);
+            for (int si = 0; si < (int)gd.steps.size(); si++) {
+                const auto key = it->id + ":" + juce::String(si);
+                const bool done = (doneKeys.count(key) && doneKeys.at(key)) || (gd.watch && si == (int)gd.steps.size() - 1 && foundKilohearts);
+                step(key, si + 1, gd.steps[(size_t)si].first, gd.steps[(size_t)si].second, done);
+                if (si == (int)gd.steps.size() - 2 && gd.open && false) {}
+            }
+            if (gd.open) {
+                const int bw = (int)textW(L.sans(12.5f, 700), "Open " + gd.title) + 44;
+                cy += 6;
+                add({ px + 32, cy, bw, 30 }, openGuide, 0, 2);
+                if (g != nullptr) {
+                    const auto r = juce::Rectangle<float>((float)px + 32, (float)cy, (float)bw, 30);
+                    g->setColour(p.accent);
+                    g->drawRoundedRectangle(r.reduced(0.6f), 8.0f, 1.2f);
+                    if (hoverKind == openGuide) { g->setColour(p.accent.withAlpha(0.07f)); g->fillRoundedRectangle(r.reduced(1.0f), 7.5f); }
+                    g->setFont(L.sans(12.5f, 700));
+                    g->drawText("Open " + gd.title, r.withTrimmedLeft(24), juce::Justification::centredLeft, false);
+                    juce::Path o; o.startNewSubPath(r.getX() + 15, r.getCentreY() - 4); o.lineTo(r.getX() + 15, r.getCentreY() + 4); o.lineTo(r.getX() + 10, r.getCentreY() + 4);
+                    o.lineTo(r.getX() + 10, r.getCentreY() - 4); o.closeSubPath();
+                    g->strokePath(o, juce::PathStrokeType(1.3f));
+                }
+                cy += 30 + 4;
+            }
+            if (gd.watch) {
+                if (g != nullptr) {
+                    const float a = foundKilohearts ? 1.0f : 0.35f + 0.65f * (float)(0.5 + 0.5 * std::sin(juce::Time::getMillisecondCounter() / 410.0));
+                    g->setColour((foundKilohearts ? p.green : p.accent).withAlpha(a));
+                    g->fillEllipse((float)px + 32, (float)cy + 5.5f, 7, 7);
+                    g->setColour(foundKilohearts ? p.green : p.sub);
+                    g->setFont(L.sans(12.0f, foundKilohearts ? 600 : 400));
+                    g->drawText(foundKilohearts ? "Found your Kilohearts plug-ins." : "Looking for your Kilohearts plug-ins" + kEllipsis, px + 46, cy, pw - 46, 18, juce::Justification::centredLeft, false);
+                }
+                cy += 22;
+            }
+        }
+        if (rea || scan) {
+            groupHead(nullptr, "In your DAW");
+            int num = 1;
+            if (rea) step("rea", num++, "Restart REAPER", runUninstall ? "So it stops loading what you removed." : "So it loads the new extensions and shortcuts.", doneKeys.count("rea") && doneKeys.at("rea"));
+            if (scan) step("scan", num++, "Rescan plug-ins in your DAW", runUninstall ? "The removed plug-ins disappear from your list." : "In REAPER: Preferences, Plug-ins, VST, Re-scan.", doneKeys.count("scan") && doneKeys.at("scan"));
+        }
+        if (guided.empty() && !rea && !scan) cy += (int)para(g, "Nothing left to do.", 12.5f, p.sub, (float)px, (float)cy + 12, (float)pw) + 12;
+    } else {
+        for (auto& id : runQueue) {
+            const ItemDef* it = itemOf(id);
+            if (it == nullptr) continue;
+            const auto f = runStatus.find(id);
+            if (f == runStatus.end()) continue;
+            const auto& rs = f->second;
+            if (rs.phase == ItemStatus::done) miniRow(*it, rs.note.isNotEmpty() ? rs.note : runUninstall ? juce::String("Removed") : "Installed " + rowState(*it).top, "Done", p.green, true, false, p.sub, false);
+            else if (rs.phase == ItemStatus::failed) miniRow(*it, rs.note, "Didn't work", p.redText, false, false, p.redText, false);
+            else miniRow(*it, rs.note.isNotEmpty() ? rs.note : "Not done", "Cancelled", p.sub, false, false, p.sub, true);
+        }
+    }
+    sideContentH = cy - listTop + 10;
+    if (g != nullptr) {
+        g->restoreState();
+        if (sideContentH > sideList.getHeight() && sideList.getHeight() > 0) {
+            const float frac = (float)sideList.getHeight() / (float)sideContentH;
+            const float hh = juce::jmax(30.0f, sideList.getHeight() * frac);
+            const float yy2 = (float)sideList.getY() + (sideList.getHeight() - hh) * ((float)sideScrollY / (float)juce::jmax(1, sideContentH - sideList.getHeight()));
+            g->setColour(p.sub.withAlpha(0.35f));
+            g->fillRoundedRectangle((float)sideList.getRight() - 6, yy2 + 3, 4, hh - 6, 2);
+        }
     }
 }
 
-// ---- mouse -------------------------------------------------------------------------------------------------------------
+// ---- mouse and keys ----------------------------------------------------------------------------------------------------------
 
 void MainComponent::mouseMove(const juce::MouseEvent& e) {
     const Hit* h = hitAt(e.getPosition());
     const Kind k = h ? h->kind : none;
     const int i = h ? h->index : -1;
-    bool clickable = h != nullptr && (k != row || mode == picking);
-    if (k == updateNote && (!self || (self->state() != SelfUpdate::newerOut && self->state() != SelfUpdate::failed))) clickable = false;
+    bool clickable = h != nullptr;
+    if (k == card && !(mode == picking && eligible(snap.manifest.items[(size_t)i]))) clickable = false;
+    if (k == updNote && self && self->state() == SelfUpdate::upToDate) clickable = false;
     setMouseCursor(clickable ? juce::MouseCursor::PointingHandCursor : juce::MouseCursor::NormalCursor);
     if (k != hoverKind || i != hoverIndex) { hoverKind = k; hoverIndex = i; repaint(); }
 }
@@ -795,33 +1210,78 @@ void MainComponent::mouseMove(const juce::MouseEvent& e) {
 void MainComponent::mouseExit(const juce::MouseEvent&) { hoverKind = none; hoverIndex = -1; repaint(); }
 
 void MainComponent::mouseWheelMove(const juce::MouseEvent& e, const juce::MouseWheelDetails& w) {
-    if (contentH <= viewH) return;
-    const int before = scrollY;
-    scrollY = juce::jlimit(0, contentH - viewH, scrollY - juce::roundToInt(w.deltaY * 160.0f));
-    if (scrollY != before) { mouseMove(e); repaint(); }
+    const auto pos = e.getPosition();
+    const int delta = juce::roundToInt(w.deltaY * 160.0f);
+    if (sideRect().contains(pos)) {
+        if (sideContentH <= sideList.getHeight()) return;
+        sideScrollY = juce::jlimit(0, sideContentH - sideList.getHeight(), sideScrollY - delta);
+    } else if (mainRect().contains(pos)) {
+        if (mainContentH <= mainRect().getHeight()) return;
+        mainScrollY = juce::jlimit(0, mainContentH - mainRect().getHeight(), mainScrollY - delta);
+    } else return;
+    mouseMove(e);
+    repaint();
+}
+
+bool MainComponent::keyPressed(const juce::KeyPress& k) {
+    if ((k.getModifiers().isCommandDown() || k.getModifiers().isCtrlDown()) && (k.getTextCharacter() == 'f' || k.getTextCharacter() == 'F' || k.getKeyCode() == 'F')) {
+        searchBox.grabKeyboardFocus();
+        searchBox.selectAll();
+        return true;
+    }
+    return false;
+}
+
+void MainComponent::setScope(Scope s) {
+    scope = s;
+    if (s == updScope) {
+        for (auto i : allItems()) { const auto& it = snap.manifest.items[(size_t)i]; const auto st = rowState(it); ticked[it.id] = st.selectable && st.needed && isInstalled(it); touched.insert(it.id); }
+    } else if (s == allScope) {
+        for (auto i : allItems()) { const auto& it = snap.manifest.items[(size_t)i]; const auto st = rowState(it); ticked[it.id] = st.selectable && st.needed; touched.insert(it.id); }
+    } else if (s == rmScope) rmTicked.clear();
+    sideScrollY = 0;
+    relayout();
+}
+
+void MainComponent::toggleCard(int index) {
+    if (index < 0 || index >= (int)snap.manifest.items.size() || mode != picking) return;
+    const auto& it = snap.manifest.items[(size_t)index];
+    if (!eligible(it)) return;
+    if (scope == rmScope) rmTicked[it.id] = !(rmTicked.count(it.id) && rmTicked[it.id]);
+    else {
+        ticked[it.id] = !(ticked.count(it.id) && ticked[it.id]);
+        touched.insert(it.id);
+        scope = selScope;   // picking by hand: "Selected"
+    }
+    relayout();
 }
 
 void MainComponent::mouseUp(const juce::MouseEvent& e) {
     const Hit* h = hitAt(e.getPosition());
     if (h == nullptr || !e.mouseWasClicked()) return;
     const bool menu = e.mods.isPopupMenu();
-    switch (h->kind) {
+    const Kind kind = h->kind;
+    const int idx = h->index;
+    switch (kind) {
         case qicon: {
             auto& L = Look::get();
             L.setMode((Look::Mode)(((int)L.mode() + 1) % 3));
+            applyLook();
             repaint();
             break;
         }
         case refresh:
             if (mode != running && catalog) { touched.clear(); catalog->refresh(); detect(); }
             break;
-        case row:
+        case searchClear: searchBox.setText({}, true); searchBox.grabKeyboardFocus(); break;
+        case card:
             if (mode != picking) break;
-            if (menu) showRowMenu(h->index); else toggleRow(h->index);
+            if (menu) showCardMenu(idx); else toggleCard(idx);
             break;
+        case scopeBtn: if (mode == picking) setScope((Scope)idx); break;
         case chip: {
             if (mode != picking) break;
-            const juce::String f = formatsHere()[h->index];
+            const juce::String f = formatsHere()[idx];
             if (formats.count(f)) {
                 int onHere = 0;
                 for (auto& x : formatsHere()) if (formats.count(x)) onHere++;
@@ -836,56 +1296,73 @@ void MainComponent::mouseUp(const juce::MouseEvent& e) {
         }
         case extra: {
             if (mode != picking) break;
-            const juce::String id = h->index == 0 ? "backup" : "keepkeys";
+            const juce::String id = idx == 0 ? "backup" : "keepkeys";
             extrasOn[id] = !(extrasOn.count(id) && extrasOn[id]);
             settings().setValue("extra." + id, extrasOn[id]);
             settings().saveIfNeeded();
             repaint();
             break;
         }
-        case button:
-            if (mode == running) runner.cancel();
-            else if (mode == finished) { mode = picking; runStatus.clear(); touched.clear(); recomputeDefaults(); relayout(); }
-            else startInstall();
+        case goBtn:
+            if (mode == picking) {
+                if (picked().empty()) break;
+                if (scope == rmScope) { mode = confirm; sideScrollY = 0; relayout(); }
+                else startRun(false);
+            } else if (mode == confirm) startRun(true);
+            else if (mode == running) runner.cancel();
+            else if (mode == after) { mode = finished; sideScrollY = 0; relayout(); }
+            else if (mode == finished) {
+                mode = picking; runStatus.clear(); runQueue.clear(); doneKeys.clear(); touched.clear(); rmTicked.clear();
+                scope = selScope; sideScrollY = 0; runUninstall = false;
+                recomputeDefaults(); relayout();
+            }
             break;
-        case updateNote:
-            if (self && !menu) self->install();
+        case backBtn: if (mode == confirm) { mode = picking; relayout(); } break;
+        case showFiles: {
+            const juce::File f = workFolder();
+            if (f.isDirectory()) f.revealToUser(); else logFile().revealToUser();
+            break;
+        }
+        case stepBtn:
+            if (idx >= 0 && idx < (int)stepKeys.size()) { const auto k = stepKeys[(size_t)idx]; doneKeys[k] = !(doneKeys.count(k) && doneKeys[k]); repaint(); }
+            break;
+        case openGuide: {
+#if JUCE_MAC
+            juce::File("/Applications/Kilohearts Installer.app").startAsProcess();
+#elif JUCE_WINDOWS
+            for (auto base : { juce::File::getSpecialLocation(juce::File::globalApplicationsDirectory), juce::File::getSpecialLocation(juce::File::userApplicationDataDirectory).getChildFile("Programs") }) {
+                const juce::File f = base.getChildFile("Kilohearts/Kilohearts Installer.exe");
+                if (f.existsAsFile()) { f.startAsProcess(); break; }
+            }
+#endif
+            break;
+        }
+        case updNote:
+            if (!self) break;
+            if (menu) showUpdateMenu();
+            else if (self->state() == SelfUpdate::newerOut || self->state() == SelfUpdate::failed || self->state() == SelfUpdate::downloaded) self->install();
             break;
         case site: openUrl(kSchool); break;
-        case bannerUpdate:
-            if (banner() == bernd) { tickEverythingNeeded(); startInstall(); }
-            else if (self && (self->state() == SelfUpdate::newerOut || self->state() == SelfUpdate::failed)) self->install();
+        case barGo:
+            if (barKind() == bernd) {
+                for (auto i : allItems()) { const auto& it = snap.manifest.items[(size_t)i]; const auto s = rowState(it); if (s.selectable && s.needed) { ticked[it.id] = true; touched.insert(it.id); } }
+                scope = selScope;
+                startRun(false);
+            } else if (self) self->install();
             break;
-        case bannerLater:
-            if (banner() == bernd) messageLater = true; else selfLater = true;
+        case barLater:
+            if (barKind() == bernd) messageLater = true; else selfLater = true;
             relayout();
             break;
-        case bannerNotes:
-            if (banner() == bernd) showNotes();
+        case barNotes:
+            if (barKind() == bernd) showNotes();
             else if (self) openUrl(self->page());
             break;
         default: break;
     }
 }
 
-void MainComponent::toggleRow(int index) {
-    if (index < 0 || index >= (int)snap.manifest.items.size()) return;
-    const auto& it = snap.manifest.items[(size_t)index];
-    if (!rowState(it).selectable) return;
-    ticked[it.id] = !(ticked.count(it.id) && ticked[it.id]);
-    touched.insert(it.id);
-    repaint();
-}
-
-void MainComponent::tickEverythingNeeded() {
-    for (auto i : shownItems()) {
-        const auto& it = snap.manifest.items[(size_t)i];
-        const auto s = rowState(it);
-        if (s.selectable && s.needed) { ticked[it.id] = true; touched.insert(it.id); }
-    }
-}
-
-void MainComponent::showRowMenu(int index) {
+void MainComponent::showCardMenu(int index) {
     if (index < 0 || index >= (int)snap.manifest.items.size()) return;
     const ItemDef it = snap.manifest.items[(size_t)index];
     const Remote* r = remoteOf(it);
@@ -903,6 +1380,48 @@ void MainComponent::showRowMenu(int index) {
     });
 }
 
+// the right-click menu on Assembler's own update note
+void MainComponent::showUpdateMenu() {
+    if (!self) return;
+    const auto st = self->state();
+    if (st == SelfUpdate::downloading || st == SelfUpdate::installing || st == SelfUpdate::upToDate || st == SelfUpdate::asking) return;
+    juce::PopupMenu m;
+    const bool got = st == SelfUpdate::downloaded;
+    if (got) {
+        m.addItem(1, "Install now");
+        m.addItem(2, onWindows() ? "Show in Explorer" : "Show in Finder");
+    } else {
+        m.addItem(3, "Download and install");
+        m.addItem(4, "Download only (install later)");
+    }
+    m.addSeparator();
+    if (!got) m.addItem(5, "Download to folder" + kEllipsis);
+    m.addItem(6, "What's new (release page)");
+    m.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(this).withMousePosition(),
+                    [w = juce::WeakReference<MainComponent>(this)](int choice) {
+        if (w == nullptr || !w->self) return;
+        const auto home = juce::File::getSpecialLocation(juce::File::userHomeDirectory);
+        const juce::File downloads = home.getChildFile("Downloads");
+        switch (choice) {
+            case 1: case 3: w->self->install(); break;
+            case 2: w->self->downloadedFile().revealToUser(); break;
+            case 4: w->self->downloadOnly(downloads.isDirectory() ? downloads : home); break;
+            case 5: {
+                w->chooser = std::make_unique<juce::FileChooser>("Download Assembler to", downloads.isDirectory() ? downloads : home, "");
+                w->chooser->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectDirectories,
+                                        [w](const juce::FileChooser& fc) {
+                    if (w == nullptr || !w->self) return;
+                    const auto f = fc.getResult();
+                    if (f.isDirectory()) w->self->downloadOnly(f);
+                });
+                break;
+            }
+            case 6: w->openUrl(w->self->page()); break;
+            default: break;
+        }
+    });
+}
+
 void MainComponent::openUrl(const juce::String& u) const {
     if (httpsUrl(u)) juce::URL(u).launchInDefaultBrowser();
 }
@@ -917,14 +1436,13 @@ void MainComponent::showNotes() {
         .withButton("OK", 1).withAssociatedComponent(this), nullptr);
 }
 
-// ---- starting a run --------------------------------------------------------------------------------------------------
+// ---- runs --------------------------------------------------------------------------------------------------------------------
 
-Plan MainComponent::makePlan() const {
+Plan MainComponent::makePlan(bool uninstall) const {
     Plan pl;
     bool reaperStuff = false;
-    for (auto i : shownItems()) {
+    for (auto i : picked()) {
         const auto& it = snap.manifest.items[(size_t)i];
-        if (!(ticked.count(it.id) && ticked.at(it.id)) || !rowState(it).selectable) continue;
         PlanItem p;
         p.item = it;
         if (auto* r = remoteOf(it)) p.remote = *r;
@@ -936,7 +1454,7 @@ Plan MainComponent::makePlan() const {
             p.isKnown = true;
             for (auto& [f, c] : k->formats) { p.choices.addIfNotAlreadyThere(c); if (formats.count(f)) p.on.addIfNotAlreadyThere(c); }
             for (auto& c : k->always) { p.choices.addIfNotAlreadyThere(c); p.on.addIfNotAlreadyThere(c); }
-            if (k->plugin) {
+            if (!uninstall && k->plugin) {
                 bool anyFormat = false;
                 for (auto& [f, c] : k->formats) anyFormat = anyFormat || formats.count(f) > 0;
                 if (!anyFormat) continue;   // (none of the picked formats exists for this plug-in here)
@@ -945,95 +1463,63 @@ Plan MainComponent::makePlan() const {
         reaperStuff = reaperStuff || it.isFiles() || it.installType == "dylib" || it.installType == "dll";
         pl.items.push_back(p);
     }
-    pl.backup = reaperStuff && extrasOn.count("backup") && extrasOn.at("backup");
+    pl.uninstall = uninstall;
+    pl.backup = reaperStuff && (uninstall || (extrasOn.count("backup") && extrasOn.at("backup")));
     pl.keepOwnKeys = !extrasOn.count("keepkeys") || extrasOn.at("keepkeys");
     return pl;
 }
 
-void MainComponent::startInstall() {
+void MainComponent::startRun(bool uninstall) {
     if (testMode || runner.isRunning()) return;
-    const Plan pl = makePlan();
+    const Plan pl = makePlan(uninstall);
     if (pl.items.empty()) return;
+    runQueue.clear();
+    for (auto& it : pl.items) runQueue.push_back(it.item.id);
+    runUninstall = uninstall;
+    doneKeys.clear();
+    foundKilohearts = false;
     mode = running;
     runStatus.clear();
+    sideScrollY = 0;
     runner.start(pl);
     runStatus = runner.status();
     relayout();
 }
 
-// ---- the big message ---------------------------------------------------------------------------------------------------
-
-void MainComponent::paintBanner(juce::Graphics& g, juce::Rectangle<int> r) {
-    const auto& L = Look::get();
-    const auto& p = L.pal();
-    const auto box = r.toFloat();
-    if (L.isDark()) { g.setColour(p.accent.withAlpha(0.12f)); g.fillRoundedRectangle(box, 12.0f); }
-    g.setColour(p.accent);
-    g.drawRoundedRectangle(box.reduced(0.75f), 12.0f, 1.5f);
-    if (auto* d = L.adaIcon()) d->drawWithin(g, { box.getX() + 16, box.getY() + 18, 44, 44 }, juce::RectanglePlacement::centred, 1.0f);
-    const int tx = r.getX() + 16 + 56, tw = r.getWidth() - 16 - 56 - 16;
-    const BannerKind kind = banner();
-    juce::String title, body, action = "Update now";
-    bool busy = false;
-    double prog = 0.0;
-    if (kind == bernd) {
-        title = snap.manifest.message.title;
-        body = snap.manifest.message.body;
-        int needed = 0;
-        for (auto i : shownItems()) { const auto s = rowState(snap.manifest.items[(size_t)i]); if (s.selectable && s.needed) needed++; }
-        if (needed == 0) action = {};
-    } else {
-        const auto st = self->state();
-        const juce::String v = shownVersion(self->tag());
-        busy = st == SelfUpdate::downloading || st == SelfUpdate::installing;
-        prog = st == SelfUpdate::installing ? 1.0 : juce::jmax(0.0, self->progress());
-        switch (st) {
-            case SelfUpdate::downloading:
-                title = "Updating ADA to " + v + kEllipsis;
-                body = "Downloading " + juce::String(juce::roundToInt(prog * 100)) + "%. ADA starts again by itself when it's done.";
-                break;
-            case SelfUpdate::installing: title = "Updating ADA to " + v + kEllipsis; body = "Putting the new ADA in place. See you in a second."; break;
-            case SelfUpdate::failed: title = "The update didn't work"; body = "Reason: " + self->error() + ". Try again, or get it from the release page."; action = "Try again"; break;
-            default: title = "Good news: ADA " + v + " is here!"; body = "One click and ADA updates itself and starts again. What you installed stays as it is."; break;
-        }
+void MainComponent::runFinished() {
+    if (mode != running) return;
+    runStatus = runner.status();
+    int bad = 0;
+    bool afterStuff = false;
+    for (auto& id : runQueue) {
+        const auto f = runStatus.find(id);
+        if (f == runStatus.end()) continue;
+        if (f->second.phase == ItemStatus::failed) bad++;
+        const ItemDef* it = snap.item(id);
+        if (f->second.phase == ItemStatus::done && it != nullptr)
+            afterStuff = afterStuff || (!runUninstall && guideFor(id) != nullptr) || it->isFiles() || it->isPlugin() || it->installType == "dylib" || it->installType == "dll";
     }
-    g.setColour(p.ink);
-    g.setFont(L.sans(18.0f, 700));
-    g.drawText(title, tx, r.getY() + 12, tw, 24, juce::Justification::centredLeft, true);
-    g.setColour(p.ink.withAlpha(0.8f));
-    g.setFont(L.sans(13.0f));
-    g.drawFittedText(body, tx, r.getY() + 36, tw, 18, juce::Justification::centredLeft, 1, 0.9f);
-    for (auto& h : hits) {
-        if (h.kind == bannerNotes) {
-            g.setColour(hoverKind == bannerNotes ? p.ink : p.accent);
-            g.setFont(L.sans(13.0f, 600));
-            g.drawText("What's new", h.r, juce::Justification::centredLeft, false);
-        }
-        if (h.kind == bannerLater && !busy) {
-            g.setColour(hoverKind == bannerLater ? p.ink : p.sub);
-            g.setFont(L.sans(14.0f, 600));
-            g.drawText("Later", h.r, juce::Justification::centred, false);
-        }
-        if (h.kind == bannerUpdate) {
-            const auto b = h.r.toFloat();
-            if (busy) {
-                const auto bar = b.withSizeKeepingCentre(b.getWidth(), 6);
-                g.setColour(p.barBg); g.fillRoundedRectangle(bar, 3);
-                g.setColour(p.accent); g.fillRoundedRectangle(bar.withWidth((float)(bar.getWidth() * prog)), 3);
-            } else if (action.isNotEmpty()) {
-                g.setColour(p.accent.withMultipliedAlpha(hoverKind == bannerUpdate ? 0.88f : 1.0f));
-                g.fillRoundedRectangle(b, 8.0f);
-                g.setColour(juce::Colours::white);
-                g.setFont(L.sans(14.0f, 700));
-                g.drawText(action, h.r, juce::Justification::centred, false);
-            }
-        }
-    }
+    mode = bad > 0 || !afterStuff ? finished : after;
+    sideScrollY = 0;
+    detect();
+    juce::WeakReference<MainComponent> weak(this);
+    juce::Timer::callAfterDelay(6000, [weak] { if (weak != nullptr && !weak->runner.isRunning()) weak->detect(); });
+    relayout();
 }
 
 void MainComponent::timerCallback() {
     if (++blinkTicks >= 7) { blinkTicks = 0; blinkOn = !blinkOn; if (self && self->state() == SelfUpdate::newerOut) repaint(); }
-    if (mode == running || (self && (self->state() == SelfUpdate::downloading || self->state() == SelfUpdate::installing))) repaint();
+    const bool selfBusy = self && (self->state() == SelfUpdate::downloading || self->state() == SelfUpdate::installing);
+    if (mode == running || selfBusy) repaint();
+    if (mode == after) {
+        // the Kilohearts Installer puts its plug-ins in the plug-in folders by itself: Assembler looks for them
+        if (!foundKilohearts && ++watchTicks >= 20) {
+            watchTicks = 0;
+            for (bool user : { false, true })
+                for (auto& [f, d] : pluginFolders(user)) if (d.getChildFile("Kilohearts").isDirectory()) foundKilohearts = true;
+        }
+        repaint();
+    }
 }
 
 } // namespace ada

@@ -1,5 +1,5 @@
-// Run by the GitHub build on macOS and Windows: asks a server about a file that is already released (as ADA does for a
-// pasted link) and downloads it, with exactly ADA's network code (Net.cpp), and checks that it arrived whole and that the
+// Run by the GitHub build on macOS and Windows: asks a server about a file that is already released (as Assembler does for a
+// pasted link) and downloads it, with exactly Assembler's network code (Net.cpp), and checks that it arrived whole and that the
 // file's stamp is the same both times. If this fails, nothing is published.
 //   ada_download_test <file address> <folder>
 #include "Net.h"

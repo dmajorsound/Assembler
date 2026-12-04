@@ -1,5 +1,5 @@
 #pragma once
-// ADA's network calls: read a small text (manifest.json, GitHub's release list), look at a download link without
+// Assembler's network calls: read a small text (manifest.json, GitHub's release list), look at a download link without
 // downloading it (to notice a new file behind the same link), and download a file. All can be cancelled from another thread.
 #include <juce_core/juce_core.h>
 #include <functional>

@@ -14,7 +14,7 @@ Look::Look() {
     semibold = face(AdaData::MulishSemiBold_ttf, AdaData::MulishSemiBold_ttfSize);
     bold     = face(AdaData::MulishBold_ttf, AdaData::MulishBold_ttfSize);
     monoFace = face(AdaData::RedHatMonoMedium_ttf, AdaData::RedHatMonoMedium_ttfSize);
-    iconDrawable = juce::Drawable::createFromImageData(AdaData::Ada_icon_svg, (size_t)AdaData::Ada_icon_svgSize);
+    iconDrawable = juce::Drawable::createFromImageData(AdaData::Assembler_icon_svg, (size_t)AdaData::Assembler_icon_svgSize);
     schoolLogo = juce::ImageFileFormat::loadFrom(AdaData::HTL_Spengergasse_logo_png, (size_t)AdaData::HTL_Spengergasse_logo_pngSize);
 
     // the colors of Collector and the dmajorsound tools (OLAAF, Ahh!, Alfred, Binocular): white and near-black, dmajorsound blue,

@@ -1,6 +1,6 @@
 // Linux checks (not shipped), run by the GitHub build:
 //   1. the built-in manifest and a manifest like the admin page writes are read correctly
-//   2. merging shortcuts keeps the student's own, replaces ADA's old ones and takes out what Bernd removed
+//   2. merging shortcuts keeps the student's own, replaces Assembler's old ones and takes out what Bernd removed
 //   3. Bernd's file targets stay inside the home folder
 //   4. the macOS install script for every kind of download is written into a folder (the build checks it with sh -n and
 //      runs it with stand-ins for hdiutil and installer)
@@ -56,7 +56,7 @@ int main(int argc, char** argv) {
     // 1. manifests
     ada::Manifest builtIn;
     expect(ada::Catalog::parse(juce::String::fromUTF8(AdaData::manifest_builtin_json, AdaData::manifest_builtin_jsonSize), builtIn)
-           && builtIn.items.size() == 8, "built-in manifest: 8 items");
+           && builtIn.items.size() == 9, "built-in manifest: 9 items");
     std::map<juce::String, ada::KnownTool> known;
     ada::Catalog::parseKnown(juce::String::fromUTF8(AdaData::collector_tools_json, AdaData::collector_tools_jsonSize), known);
     expect(known.count("ahhh") && known["ahhh"].pkg == "Install Ahh.pkg" && known["ahhh"].formats.size() == 3, "Collector's tools.json: Ahh!");
@@ -84,17 +84,17 @@ int main(int argc, char** argv) {
     expect(out.contains("new.lua") && !out.contains("old.lua"), "scripts with the same id are replaced");
     out = ada::mergeKeymap(student, bernd, false, {}, written);
     expect(out.contains("KEY 1 65 40100 0") && !out.contains("KEY 1 65 40001 0"), "without keep own: Bernd's key A wins");
-    // the next update: Bernd changed key C and dropped the script; ADA's old lines are not "the student's own"
+    // the next update: Bernd changed key C and dropped the script; Assembler's old lines are not "the student's own"
     juce::StringArray written2;
     const juce::String bernd2 = "KEY 1 67 40999 0\n";
     const juce::String out2 = ada::mergeKeymap(out, bernd2, true, written, written2);
-    expect(out2.contains("KEY 1 67 40999 0") && !out2.contains("KEY 1 67 40101 0"), "ADA's old key is updated, even with keep own");
+    expect(out2.contains("KEY 1 67 40999 0") && !out2.contains("KEY 1 67 40101 0"), "Assembler's old key is updated, even with keep own");
     expect(!out2.contains("new.lua") && !out2.contains("KEY 1 65 40100 0"), "what Bernd removed is taken out");
     expect(out2.contains("KEY 1 66 40002 0"), "the student's other keys stay");
 
     // 3. targets
     expect(ada::resolveTarget("{REAPER}/KeyMaps") == ada::reaperFolder().getChildFile("KeyMaps"), "{REAPER}/KeyMaps");
-    expect(ada::resolveTarget("{REAPER}\\Scripts\\ADA") == ada::reaperFolder().getChildFile("Scripts/ADA"), "{REAPER}\\Scripts\\ADA");
+    expect(ada::resolveTarget("{REAPER}\\Scripts\\Assembler") == ada::reaperFolder().getChildFile("Scripts/Assembler"), "{REAPER}\\Scripts\\Assembler");
     expect(ada::resolveTarget("/etc") == juce::File(), "outside the home folder: not allowed");
     expect(ada::resolveTarget("{REAPER}/../../x") == juce::File(), "..: not allowed");
 
