@@ -150,6 +150,154 @@
       },
       "files": [],
       "rev": 0
+    },
+    {
+      "id": "soundly",
+      "name": "Soundly",
+      "what": "Sound effects library app",
+      "group": "Apps and extensions",
+      "kind": "app",
+      "icon": null,
+      "manual": "https://getsoundly.com/support/",
+      "visible": true,
+      "preselect": true,
+      "platforms": {
+        "mac": true,
+        "win": true
+      },
+      "formats": {
+        "vst3": false,
+        "au": false,
+        "clap": false
+      },
+      "source": {
+        "type": "url",
+        "detect": "auto",
+        "version": "",
+        "mac": "https://storage.googleapis.com/soundlyapp/Soundly.dmg",
+        "win": "https://storage.googleapis.com/soundlyapp/soundly-setup.exe"
+      },
+      "install": {
+        "macType": "dmg",
+        "winType": "exe",
+        "winArgs": "/S",
+        "admin": true,
+        "detectMac": "Soundly",
+        "detectWin": "Soundly"
+      },
+      "files": [],
+      "rev": 0
+    },
+    {
+      "id": "soundly-place-it",
+      "name": "Place it",
+      "what": "Speaker and room simulation",
+      "group": "Plug-ins",
+      "kind": "plugin",
+      "icon": null,
+      "manual": "https://getsoundly.com/tools",
+      "visible": true,
+      "preselect": true,
+      "platforms": {
+        "mac": true,
+        "win": true
+      },
+      "formats": {
+        "vst3": true,
+        "au": true,
+        "clap": false
+      },
+      "source": {
+        "type": "url",
+        "detect": "auto",
+        "version": "",
+        "mac": "https://storage.googleapis.com/soundly-plugins/Placeit.pkg",
+        "win": "https://storage.googleapis.com/soundly-plugins/Placeit-installer.exe"
+      },
+      "install": {
+        "macType": "pkg",
+        "winType": "exe",
+        "winArgs": "",
+        "admin": true,
+        "detectMac": "",
+        "detectWin": ""
+      },
+      "files": [],
+      "rev": 0
+    },
+    {
+      "id": "soundly-shape-it",
+      "name": "Shape it",
+      "what": "EQ",
+      "group": "Plug-ins",
+      "kind": "plugin",
+      "icon": null,
+      "manual": "https://getsoundly.com/tools",
+      "visible": true,
+      "preselect": true,
+      "platforms": {
+        "mac": true,
+        "win": true
+      },
+      "formats": {
+        "vst3": true,
+        "au": true,
+        "clap": false
+      },
+      "source": {
+        "type": "url",
+        "detect": "auto",
+        "version": "",
+        "mac": "https://storage.googleapis.com/soundly-plugins/Shapeit.pkg",
+        "win": "https://storage.googleapis.com/soundly-plugins/Shapeit-installer.exe"
+      },
+      "install": {
+        "macType": "pkg",
+        "winType": "exe",
+        "winArgs": "",
+        "admin": true,
+        "detectMac": "",
+        "detectWin": ""
+      },
+      "files": [],
+      "rev": 0
+    },
+    {
+      "id": "kilohearts",
+      "name": "Kilohearts Installer",
+      "what": "Installs Kilohearts plug-ins",
+      "group": "Apps and extensions",
+      "kind": "app",
+      "icon": null,
+      "manual": "https://kilohearts.com/faq/how_do_i_download_and_install_the_plugins",
+      "visible": true,
+      "preselect": true,
+      "platforms": {
+        "mac": true,
+        "win": true
+      },
+      "formats": {
+        "vst3": false,
+        "au": false,
+        "clap": false
+      },
+      "source": {
+        "type": "url",
+        "detect": "auto",
+        "version": "",
+        "mac": "https://kilohearts.com/data/install/_/mac",
+        "win": "https://kilohearts.com/data/install/_/win"
+      },
+      "install": {
+        "macType": "dmg",
+        "winType": "exe",
+        "winArgs": "",
+        "admin": true,
+        "detectMac": "Kilohearts Installer",
+        "detectWin": "Kilohearts"
+      },
+      "files": [],
+      "rev": 0
     }
   ]
 }

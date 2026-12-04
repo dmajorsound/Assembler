@@ -1,0 +1,23 @@
+# Checks the vendors' download links on a real Mac and PC: after every publish from the admin page, every Monday, and by
+# hand ("Run workflow"). Each link shows as a note in the run: file or web page, file type, what ADA installs from it.
+name: Check links
+
+on:
+  push:
+    branches: [main]
+    paths: [ "manifest.json", "resources/manifest_builtin.json", "tools/check_links.py", ".github/workflows/links.yml" ]
+  schedule:
+    - cron: "17 6 * * 1"
+  workflow_dispatch:
+
+jobs:
+  links:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ macos-latest, windows-latest ]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check the links
+        run: python3 tools/check_links.py manifest.json resources/manifest_builtin.json
