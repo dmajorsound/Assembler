@@ -1,0 +1,124 @@
+#pragma once
+// What ADA offers: manifest.json from the Ada repository (written by the admin page), read on every start - the copy from
+// the last start, or the built-in one, when GitHub can't be reached. For every item ADA then finds out what is newest:
+//   a pasted link      ADA asks the server about the file behind the link (or takes the version Bernd typed)
+//   a GitHub release   the newest release and its installer for this system
+//   Bernd's own files  the revision number in the manifest
+// Loads in the background; the window is told (onChange, on the message thread) whenever something arrived.
+#include <juce_gui_basics/juce_gui_basics.h>
+#include <map>
+#include <mutex>
+
+namespace ada {
+
+// One of Bernd's own files (REAPER shortcuts, menus, scripts ...): where it is in the repository, where it goes here
+struct FileDef {
+    juce::String name, path, sha256;
+    juce::String target;           // this system's folder, may start with {REAPER}
+    juce::String mode;             // add | replace | merge
+    juce::int64 size = 0;
+};
+
+// How Collector drives one of the dmajorsound installers (from Collector's tools.json): with it, ADA installs
+// Ahh!, Alfred, Binocular and OLAAF exactly like Collector does - only the picked plug-in formats, the right package.
+struct KnownTool {
+    juce::String repo;                    // GitHub repository name, e.g. "Ahhh"
+    juce::String pkg, uninstall;          // macOS: the installer and uninstaller packages inside the tool's .dmg
+    juce::String receipt;                 // macOS: package id; plug-ins add ".vst3" / ".au" / ".clap"
+    juce::String bundle;                  // plug-ins: the file name without extension (Ahh -> Ahh.vst3)
+    juce::String file;                    // other tools: the file that shows it is installed
+    juce::String appid;                   // Windows: Inno Setup AppId (the uninstall key is "<appid>_is1")
+    bool admin = true;
+    bool plugin = false;
+    std::map<juce::String, juce::String> formats;   // format ("vst3", "au", "clap") -> the installer's choice
+    juce::StringArray always;                       // choices that are always on
+    bool valid = false;
+};
+
+struct ItemDef {
+    juce::String id, name, what, group, kind, iconPath, manual;
+    bool visible = true, preselect = true;
+    bool here = true;                     // offered on this system
+    juce::StringArray formats;            // plug-ins: the formats it offers ("vst3", "au", "clap")
+
+    juce::String source;                  // url | github | files
+    juce::String detect;                  // url: auto (ADA watches the link) | manual (Bernd types the version)
+    juce::String version;                 // url + manual: the version Bernd typed
+    juce::String link;                    // url: this system's download link
+    juce::String repo;                    // github: "owner/name"
+    bool stableOnly = false;              // github: newest release without betas
+
+    juce::String installType;             // macOS: pkg | dmg | zip | dylib   Windows: exe | msi | zip | dll
+    juce::String winArgs;                 // Windows: the setup's silent switches
+    bool admin = true;                    // needs administrator rights
+    juce::String detectId;                // macOS: package id or app name; Windows: name in the Apps list
+
+    std::vector<FileDef> files;           // files: Bernd's own files
+    int rev = 0;                          // files: revision number (r1, r2 ...)
+
+    juce::String knownRepo;               // github: the repository name, when it is one of the dmajorsound tools
+
+    bool isPlugin() const { return kind == "plugin"; }
+    bool isFiles() const { return source == "files"; }
+};
+
+struct Message {
+    bool show = false;
+    juce::String title, body, notes, id;
+};
+
+struct Manifest {
+    int revision = 0;
+    juce::String updated;
+    Message message;
+    std::vector<ItemDef> items;
+};
+
+// What is newest for one item
+struct Remote {
+    int state = 0;                        // 0 still asking, 1 known, 2 no answer
+    juce::String version;                 // shown as "newest": "1.4.0", "r12", "" (a watched link has no number)
+    juce::String stamp;                   // url + auto: what the server says about the file now
+    juce::String asset;                   // the download for this system
+    juce::String page;                    // release page (github)
+    juce::int64 size = 0;                 // download size in bytes (0 = unknown)
+    juce::String error;                   // why there's no answer
+};
+
+class Catalog : private juce::Thread, private juce::AsyncUpdater {
+public:
+    Catalog();
+    ~Catalog() override;
+    void refresh();                       // asks again (the refresh arrow)
+    std::function<void()> onChange;
+
+    // a copy of the current state, safe to use on the message thread
+    struct Snapshot {
+        Manifest manifest;
+        std::map<juce::String, KnownTool> known;   // by repository name
+        std::map<juce::String, Remote> remote;     // by item id
+        std::map<juce::String, juce::Image> icons;
+        bool fromNetwork = false;         // false: GitHub didn't answer, an older copy is shown
+        bool loading = true;
+        juce::String problem;             // a sentence for the user when GitHub can't be reached
+        const ItemDef* item(const juce::String& id) const;
+        const KnownTool* knownFor(const ItemDef& it) const;   // Collector's description of this item, if it is one of the dmajorsound tools
+    };
+    Snapshot snapshot() const;
+
+    // parses manifest.json; items that don't pass the checks are left out
+    static bool parse(const juce::String& json, Manifest& m);
+    // parses Collector's tools.json into known tools (by repository name)
+    static void parseKnown(const juce::String& json, std::map<juce::String, KnownTool>& known);
+    // the installer among a GitHub release's files for this system
+    static bool assetFits(const juce::String& url, const ItemDef& it, bool known);
+
+private:
+    void run() override;
+    void handleAsyncUpdate() override;
+    Remote fetch(const ItemDef& it, const std::map<juce::String, KnownTool>& known);
+    mutable std::mutex mu;
+    Snapshot s;
+};
+
+} // namespace ada

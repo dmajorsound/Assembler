@@ -1,0 +1,155 @@
+{
+  "schema": 1,
+  "revision": 0,
+  "updated": "2026-12-04T00:00:00Z",
+  "_comment": "Built into ADA: shown only when ADA can't read manifest.json from the Ada repository and has no copy from an earlier start.",
+  "message": {
+    "show": false,
+    "title": "",
+    "body": "",
+    "notes": "",
+    "id": 0
+  },
+  "items": [
+    {
+      "id": "ahh",
+      "name": "Ahh!",
+      "what": "Room simulation · stereo, 5.1, Dolby Atmos",
+      "group": "Plug-ins",
+      "kind": "plugin",
+      "icon": "icons/ahh.png",
+      "manual": "https://dmajorsound.com/software/ahh/manual.html",
+      "visible": true,
+      "preselect": true,
+      "platforms": {
+        "mac": true,
+        "win": true
+      },
+      "formats": {
+        "vst3": true,
+        "au": true,
+        "clap": true
+      },
+      "source": {
+        "type": "github",
+        "repo": "dmajorsound/Ahhh",
+        "channel": "latest"
+      },
+      "install": {
+        "macType": "dmg",
+        "winType": "exe",
+        "winArgs": "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART",
+        "admin": true,
+        "detectMac": "",
+        "detectWin": ""
+      },
+      "files": [],
+      "rev": 0
+    },
+    {
+      "id": "alfred",
+      "name": "Alfred",
+      "what": "Denoiser",
+      "group": "Plug-ins",
+      "kind": "plugin",
+      "icon": "icons/alfred.png",
+      "manual": "https://dmajorsound.com/software/alfred/manual.html",
+      "visible": true,
+      "preselect": true,
+      "platforms": {
+        "mac": true,
+        "win": true
+      },
+      "formats": {
+        "vst3": true,
+        "au": true,
+        "clap": true
+      },
+      "source": {
+        "type": "github",
+        "repo": "dmajorsound/Alfred-Denoiser",
+        "channel": "latest"
+      },
+      "install": {
+        "macType": "dmg",
+        "winType": "exe",
+        "winArgs": "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART",
+        "admin": true,
+        "detectMac": "",
+        "detectWin": ""
+      },
+      "files": [],
+      "rev": 0
+    },
+    {
+      "id": "binocular",
+      "name": "Binocular",
+      "what": "Correlation & loudness",
+      "group": "Plug-ins",
+      "kind": "plugin",
+      "icon": "icons/binocular.png",
+      "manual": "https://dmajorsound.com/software/binocular/manual.html",
+      "visible": true,
+      "preselect": true,
+      "platforms": {
+        "mac": true,
+        "win": true
+      },
+      "formats": {
+        "vst3": true,
+        "au": true,
+        "clap": true
+      },
+      "source": {
+        "type": "github",
+        "repo": "dmajorsound/Binocular",
+        "channel": "latest"
+      },
+      "install": {
+        "macType": "dmg",
+        "winType": "exe",
+        "winArgs": "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART",
+        "admin": true,
+        "detectMac": "",
+        "detectWin": ""
+      },
+      "files": [],
+      "rev": 0
+    },
+    {
+      "id": "olaaf",
+      "name": "OLAAF",
+      "what": "AAF import for REAPER",
+      "group": "Apps and extensions",
+      "kind": "extension",
+      "icon": "icons/olaaf.png",
+      "manual": "https://dmajorsound.com/software/olaaf/manual.html",
+      "visible": true,
+      "preselect": true,
+      "platforms": {
+        "mac": true,
+        "win": true
+      },
+      "formats": {
+        "vst3": false,
+        "au": false,
+        "clap": false
+      },
+      "source": {
+        "type": "github",
+        "repo": "dmajorsound/OLAAF",
+        "channel": "latest"
+      },
+      "install": {
+        "macType": "dmg",
+        "winType": "exe",
+        "winArgs": "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART",
+        "admin": true,
+        "detectMac": "",
+        "detectWin": ""
+      },
+      "files": [],
+      "rev": 0
+    }
+  ]
+}

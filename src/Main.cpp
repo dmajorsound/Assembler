@@ -1,0 +1,64 @@
+// ADA - the start of the app: one window with MainComponent in it.
+// Windows: started as "ADA.exe --ada-jobs <file>" (by ADA itself, with administrator rights) it runs the setups listed in
+// that file and quits, without a window - see Runner::runElevatedJobs.
+#include "MainComponent.h"
+#include "Look.h"
+
+namespace ada {
+
+class MainWindow final : public juce::DocumentWindow {
+public:
+    // the title bar: "ADA - Dedicated to sound."
+    MainWindow() : juce::DocumentWindow("ADA - Dedicated to sound.", Look::get().pal().bg, juce::DocumentWindow::closeButton | juce::DocumentWindow::minimiseButton) {
+        setUsingNativeTitleBar(true);
+        auto* mc = new MainComponent();
+        mc->onQuitForUpdate = [] { juce::JUCEApplication::getInstance()->systemRequestedQuit(); };
+        setContentOwned(mc, true);
+        setResizable(false, false);
+        centreWithSize(getWidth(), getHeight());
+        setVisible(true);
+    }
+    void closeButtonPressed() override { juce::JUCEApplication::getInstance()->systemRequestedQuit(); }
+};
+
+class AdaApp final : public juce::JUCEApplication {
+public:
+    const juce::String getApplicationName() override { return "ADA"; }
+    const juce::String getApplicationVersion() override { return ADA_VERSION_FULL; }
+    bool moreThanOneInstanceAllowed() override { return true; }   // (the elevated helper is a second instance)
+
+    void initialise(const juce::String& args) override {
+        const auto a = juce::StringArray::fromTokens(args, true);
+        if (a.size() >= 2 && a[0] == "--ada-jobs") {
+            exitCode = Runner::runElevatedJobs(juce::File(a[1].unquoted()));
+            quit();
+            return;
+        }
+        window = std::make_unique<MainWindow>();
+    }
+
+    void shutdown() override { window.reset(); setApplicationReturnValue(exitCode); }
+
+    void systemRequestedQuit() override {
+        // while installing, the window asks first: quitting stops the downloads (a running installer finishes its tool)
+        if (window != nullptr)
+            if (auto* mc = dynamic_cast<MainComponent*>(window->getContentComponent()); mc != nullptr && mc->isBusy()) {
+                juce::AlertWindow::showAsync(juce::MessageBoxOptions()
+                    .withIconType(juce::MessageBoxIconType::WarningIcon)
+                    .withTitle("ADA is still installing")
+                    .withMessage("Quit anyway? The downloads stop. An item that is being installed right now is finished first.")
+                    .withButton("Quit", 1).withButton("Keep going", 0).withAssociatedComponent(mc),
+                    [this](int b) { if (b == 1) { if (window) if (auto* m = dynamic_cast<MainComponent*>(window->getContentComponent())) m->cancelRun(); quit(); } });
+                return;
+            }
+        quit();
+    }
+
+private:
+    std::unique_ptr<MainWindow> window;
+    int exitCode = 0;
+};
+
+} // namespace ada
+
+START_JUCE_APPLICATION(ada::AdaApp)
