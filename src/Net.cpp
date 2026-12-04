@@ -4,7 +4,7 @@
 
 namespace ada {
 
-static juce::String userAgent() { return "User-Agent: ADA/" ADA_VERSION_FULL " (HTL Spengergasse)\r\n"; }
+static juce::String userAgent() { return "User-Agent: Assembler/" ADA_VERSION_FULL " (HTL Spengergasse)\r\n"; }
 
 static bool allowed(const juce::String& url) { return httpsUrl(url); }
 

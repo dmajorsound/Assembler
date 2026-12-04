@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""Checks the vendors' download links in manifest.json (and in ADA's built-in list) the way ADA uses them.
+"""Checks the vendors' download links in manifest.json (and in Assembler's built-in list) the way Assembler uses them.
 
 Run by .github/workflows/links.yml on a Mac and a PC. For every pasted link of this system it reports:
-  - whether the link gives a file (not a web page), and what ADA can notice an update by (ETag, Last-Modified, size)
+  - whether the link gives a file (not a web page), and what Assembler can notice an update by (ETag, Last-Modified, size)
   - what kind of file arrives (pkg, dmg, zip, exe, msi) and whether that is the type set in the admin page
-  - Mac: what ADA would install from a .dmg or .zip (the first .pkg, else the first .app)
+  - Mac: what Assembler would install from a .dmg or .zip (the first .pkg, else the first .app)
   - Windows: which setup maker built the .exe (Inno Setup, NSIS ...) and the silent switch that fits it
 Each result is printed as a GitHub annotation. Exit code 1 when a link is broken or its type is wrong.
     python3 tools/check_links.py manifest.json resources/manifest_builtin.json
@@ -13,7 +13,7 @@ import json, os, re, subprocess, sys, tempfile, urllib.request, zipfile
 
 MAC = sys.platform == "darwin"
 OS = "mac" if MAC else "win"
-UA = {"User-Agent": "ADA/1.0 (HTL Spengergasse) link check"}
+UA = {"User-Agent": "Assembler/1.0 (HTL Spengergasse) link check"}
 
 
 def kind_of(path):
@@ -52,7 +52,7 @@ def setup_maker(path):
 
 
 def mac_contents(path, kind):
-    """what ADA's install script would pick: the first .pkg (not an uninstaller), else the first .app"""
+    """what Assembler's install script would pick: the first .pkg (not an uninstaller), else the first .app"""
     tmp = tempfile.mkdtemp()
     try:
         if kind == "dmg":

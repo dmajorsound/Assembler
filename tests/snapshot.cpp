@@ -1,4 +1,4 @@
-// Linux only, not shipped: draws ADA's window in a few made-up states into PNG files, so the layout can be checked
+// Linux only, not shipped: draws Assembler's window in a few made-up states into PNG files, so the layout can be checked
 // without a Mac or a PC.   ada_snapshot <folder>
 #include "MainComponent.h"
 #include "Look.h"
@@ -13,95 +13,94 @@ static void shot(MainComponent& c, const juce::File& f, float scale) {
     juce::PNGImageFormat().writeImageToStream(img, out);
 }
 
-static ItemDef link(const char* id, const char* name, const char* what, const char* detect, const char* version) {
+static ItemDef mk(const char* id, const char* name, const char* what, const char* group, const char* kind, const char* icon, const char* source) {
     ItemDef d;
-    d.id = id; d.name = name; d.what = what; d.group = "Apps and extensions"; d.kind = "app";
-    d.source = "url"; d.detect = detect; d.version = version; d.link = "https://example.com/" + juce::String(id) + ".dmg";
-    d.installType = "dmg";
+    d.id = id; d.name = name; d.what = juce::String::fromUTF8(what); d.group = group; d.kind = kind; d.iconPath = juce::String("icons/") + icon + ".png";
+    d.source = source; d.installType = "dmg";
+    if (d.source == "url") { d.detect = "manual"; d.version = "1.0"; d.link = "https://example.com/" + juce::String(id) + ".dmg"; }
+    if (d.source == "github") d.repo = "dmajorsound/" + juce::String(id);
+    if (d.source == "files") { d.rev = 12; FileDef f; f.name = "x"; f.path = "files/x"; f.target = "{REAPER}/KeyMaps"; f.size = 40000; d.files.push_back(f); }
     return d;
 }
 
-static ItemDef files(const char* id, const char* name, const char* what, int rev) {
-    ItemDef d;
-    d.id = id; d.name = name; d.what = what; d.group = "REAPER setup"; d.kind = "config"; d.source = "files"; d.rev = rev;
-    FileDef f; f.name = "x"; f.path = "files/x"; f.target = "{REAPER}/KeyMaps"; f.size = 40000;
-    d.files.push_back(f);
-    return d;
+static void remote(Catalog::Snapshot& s, const char* id, const char* version, juce::int64 mb) {
+    Remote r; r.state = 1; r.version = version; r.asset = "https://github.com/x/y/releases/download/v1/z.dmg"; r.size = mb * 1000000; s.remote[id] = r;
 }
 
 int main(int argc, char** argv) {
     juce::ScopedJuceInitialiser_GUI gui;
-    const juce::File dir(argc > 1 ? juce::String(argv[1]) : juce::String("/tmp/ada-shots"));
+    const juce::File dir(argc > 1 ? juce::String(argv[1]) : juce::String("/tmp/assembler-shots"));
     dir.createDirectory();
 
     Catalog::Snapshot s;
-    Catalog::parse(juce::String::fromUTF8(AdaData::manifest_builtin_json, AdaData::manifest_builtin_jsonSize), s.manifest);
     Catalog::parseKnown(juce::String::fromUTF8(AdaData::collector_tools_json, AdaData::collector_tools_jsonSize), s.known);
-    for (auto& it : s.manifest.items) it.knownRepo = it.repo.fromFirstOccurrenceOf("/", false, false).toLowerCase();
-    s.manifest.items.push_back(link("reapack", "ReaPack", "Package manager", "manual", "1.2.5"));
-    s.manifest.items.push_back(link("spitfire-labs", "Spitfire LABS", "Free sample instruments", "auto", ""));
-    s.manifest.items.push_back(files("film-keys", "Film Sound shortcuts", "Shortcuts, menus, toolbars", 12));
-    s.manifest.items.push_back(files("dialog-scripts", "Dialogue edit scripts", "Dialogue cutting actions", 4));
-    s.manifest.message = { true, "New from Bernd: 2 updates are ready", "New Film Sound shortcuts for the Dialogue Edit course, plus Alfred 1.4.0.", "Notes", "12" };
-    const char* tags[] = { "v1.3.5", "v1.4.0", "v1.2.0", "v0.9.1" };
-    const juce::int64 sizes[] = { 9500000, 360000000, 7000000, 2500000 };
-    for (int i = 0; i < 4; i++) {
-        Remote r; r.state = 1; r.version = tags[i]; r.asset = "https://github.com/x/y/releases/download/v1/z-mac.dmg"; r.size = sizes[i];
-        s.remote[s.manifest.items[(size_t)i].id] = r;
+    auto& it = s.manifest.items;
+    it.push_back(mk("reaper", "REAPER", "The DAW for class", "REAPER", "app", "reaper", "url"));
+    it.push_back(mk("sws", "SWS Extension", "Extra actions for REAPER", "REAPER", "extension", "sws", "url"));
+    it.push_back(mk("reaperconfig", "REAPER config", "Course settings", "REAPER", "config", "reaperblue", "files"));
+    it.push_back(mk("reaperkeys", "REAPER shortcuts", "Film Sound keys and menus", "REAPER", "config", "reaperblue", "files"));
+    it.push_back(mk("soundly", "Soundly", "Sound library \xc2\xb7 free account", "Soundly", "app", "soundly", "url"));
+    it.push_back(mk("placeit", "Place it", "Soundly plug-in \xc2\xb7 free", "Soundly", "plugin", "soundlyplugins", "url"));
+    it.push_back(mk("shapeit", "Shape it", "Soundly plug-in \xc2\xb7 free", "Soundly", "plugin", "soundlyplugins", "url"));
+    it.push_back(mk("kilohearts", "Kilohearts", "Free plug-ins \xc2\xb7 needs account", "Plug-ins", "app", "kilohearts", "url"));
+    it.push_back(mk("tdrnova", "TDR Nova", "Dynamic EQ \xc2\xb7 free \xc2\xb7 Tokyo Dawn Labs", "Plug-ins", "plugin", "tdrnova", "url"));
+    it.push_back(mk("ahh", "Ahh!", "Room simulation, 5.1, Atmos", "Plug-ins", "plugin", "ahh", "github"));
+    it.push_back(mk("alfred", "Alfred", "Denoiser for dialogue", "Plug-ins", "plugin", "alfred", "github"));
+    it.push_back(mk("binocular", "Binocular", "Correlation and loudness", "Plug-ins", "plugin", "binocular", "github"));
+    it.push_back(mk("olaaf", "OLAAF", "AAF import for REAPER", "Tools", "extension", "olaaf", "github"));
+    for (auto& d : it) {
+        d.knownRepo = d.repo.fromFirstOccurrenceOf("/", false, false).toLowerCase();
         int sz = 0;
-        if (auto* d = AdaData::getNamedResource((s.manifest.items[(size_t)i].id + "_png").toRawUTF8(), sz))
-            s.icons[s.manifest.items[(size_t)i].id] = juce::ImageFileFormat::loadFrom(d, (size_t)sz);
+        if (auto* data = AdaData::getNamedResource((d.iconPath.fromLastOccurrenceOf("/", false, false).upToFirstOccurrenceOf(".", false, false) + "_png").toRawUTF8(), sz))
+            s.icons[d.id] = juce::ImageFileFormat::loadFrom(data, (size_t)sz);
     }
-    { Remote r; r.state = 1; r.version = "1.2.5"; r.asset = "https://example.com/reapack.dmg"; r.size = 2000000; s.remote["reapack"] = r; }
-    { Remote r; r.state = 1; r.stamp = "etag:new"; r.asset = "https://example.com/labs.dmg"; r.size = 150000000; s.remote["spitfire-labs"] = r; }
-    { Remote r; r.state = 1; r.version = "r12"; r.size = 60000; s.remote["film-keys"] = r; }
-    { Remote r; r.state = 1; r.version = "r4"; r.size = 9400; s.remote["dialog-scripts"] = r; }
+    s.manifest.message = { true, "New from Bernd:", "2 updates are ready", "", "12" };
+    remote(s, "ahh", "v1.3.5", 0); remote(s, "alfred", "v1.4.0", 96); remote(s, "binocular", "v1.2.0", 18); remote(s, "olaaf", "v0.9.1", 0);
+    remote(s, "reaper", "", 25); remote(s, "sws", "", 12); remote(s, "soundly", "", 120); remote(s, "placeit", "", 40); remote(s, "shapeit", "", 40);
+    remote(s, "kilohearts", "", 60); remote(s, "tdrnova", "", 15);
+    { Remote r; r.state = 1; r.version = "r3"; r.size = 2000000; s.remote["reaperconfig"] = r; }
+    { Remote r; r.state = 1; r.version = "r12"; r.size = 1000000; s.remote["reaperkeys"] = r; }
     s.loading = false; s.fromNetwork = true;
+    s.manifest.items[0].version = "7.40"; s.manifest.items[1].version = "2.14"; s.manifest.items[4].version = "2026.3";
+    s.manifest.items[5].version = "1.0"; s.manifest.items[6].version = "1.0"; s.manifest.items[7].version = "2.1"; s.manifest.items[8].version = "2.2.3";
+    s.manifest.items[2].rev = 3; s.manifest.items[3].rev = 12;
 
     std::map<juce::String, InstalledInfo> inst;
+    for (auto& d : it) inst[d.id] = { false, {}, {}, {} };
     inst["ahh"] = { true, "1.3.5", { "vst3", "au" }, {} };
-    inst["alfred"] = { true, "1.3.2", { "vst3" }, {} };
-    inst["binocular"] = { false, {}, {}, {} };
+    inst["alfred"] = { true, "1.3.5", { "vst3" }, {} };
     inst["olaaf"] = { true, "0.9.1", {}, {} };
-    inst["reapack"] = { false, {}, {}, {} };
-    { InstalledInfo i; i.present = true; i.record.exists = true; i.record.stamp = "etag:old"; inst["spitfire-labs"] = i; }
-    { InstalledInfo i; i.present = true; i.version = "r11"; i.record.exists = true; i.record.rev = 11; inst["film-keys"] = i; }
-    { InstalledInfo i; i.present = true; i.version = "r4"; i.record.exists = true; i.record.rev = 4; inst["dialog-scripts"] = i; }
+    { InstalledInfo i; i.present = true; i.version = "r11"; i.record.exists = true; i.record.rev = 11; inst["reaperkeys"] = i; }
 
-    for (int dark = 0; dark < 2; dark++) {
+    const auto run = [&](const juce::String& name, int w, int h, MainComponent::Mode m, MainComponent::Scope sc,
+                         const std::map<juce::String, ItemStatus>& rs, const std::vector<juce::String>& q, bool un, const juce::String& query,
+                         const std::set<juce::String>& ticks, bool dark) {
         Look::get().setMode(dark ? Look::dark : Look::light);
-        const juce::String sfx = dark ? "dark" : "light";
-        {
-            MainComponent c(true);
-            c.setTestState(s, inst, 0, {}, {}, 2000);
-            shot(c, dir.getChildFile("pick_" + sfx + ".png"), 2.0f);
-        }
-        {
-            MainComponent c(true);
-            c.setTestState(s, inst, 0, {}, {}, 760);
-            shot(c, dir.getChildFile("pick_scroll_" + sfx + ".png"), 2.0f);
-        }
-        {
-            std::map<juce::String, ItemStatus> run;
-            run["backup"] = { ItemStatus::done, 1.0, "Saved in Documents/ADA Backups" };
-            run["alfred"] = { ItemStatus::done, 1.0, {} };
-            run["binocular"] = { ItemStatus::downloading, 0.42, {} };
-            run["spitfire-labs"] = { ItemStatus::waiting, 0.0, {} };
-            run["film-keys"] = { ItemStatus::waiting, 0.0, {} };
-            MainComponent c(true);
-            c.setTestState(s, inst, 1, run, juce::String(juce::CharPointer_UTF8("2 of 4 \xc2\xb7 Binocular 1.2.0")), 2000);
-            shot(c, dir.getChildFile("run_" + sfx + ".png"), 2.0f);
-        }
-        {
-            std::map<juce::String, ItemStatus> run;
-            run["alfred"] = { ItemStatus::done, 1.0, {} };
-            run["binocular"] = { ItemStatus::done, 1.0, {} };
-            run["spitfire-labs"] = { ItemStatus::failed, 0.0, "Download failed: the link opens a web page, not a file" };
-            run["film-keys"] = { ItemStatus::done, 1.0, {} };
-            MainComponent c(true);
-            c.setTestState(s, inst, 2, run, {}, 2000);
-            shot(c, dir.getChildFile("done_" + sfx + ".png"), 2.0f);
-        }
+        MainComponent c(true);
+        c.setSize(w, h);
+        c.setTestState(s, inst, m, sc, rs, q, un, query, ticks);
+        shot(c, dir.getChildFile(name + (dark ? "_dark" : "_light") + ".png"), 1.0f);
+    };
+    using M = MainComponent;
+    for (int dark = 0; dark < 2; dark++) {
+        run("pick", 1160, 732, M::picking, M::selScope, {}, {}, false, {}, {}, dark);
+        run("pick_min", 960, 672, M::picking, M::selScope, {}, {}, false, {}, {}, dark);
+        run("pick_big", 1440, 872, M::picking, M::selScope, {}, {}, false, {}, {}, dark);
+        run("search", 1160, 732, M::picking, M::selScope, {}, {}, false, "eq", {}, dark);
+        run("remove", 1160, 732, M::picking, M::rmScope, {}, {}, false, {}, { "ahh", "alfred" }, dark);
+        run("confirm", 1160, 732, M::confirm, M::rmScope, {}, {}, true, {}, { "ahh", "alfred" }, dark);
+        std::map<juce::String, ItemStatus> rs;
+        rs["reaper"] = { ItemStatus::done, 1.0, {} };
+        rs["soundly"] = { ItemStatus::installing, 1.0, {} };
+        rs["kilohearts"] = { ItemStatus::waiting, 0.0, {} };
+        rs["tdrnova"] = { ItemStatus::waiting, 0.0, {} };
+        run("running", 1160, 732, M::running, M::selScope, rs, { "reaper", "soundly", "kilohearts", "tdrnova" }, false, {}, {}, dark);
+        std::map<juce::String, ItemStatus> ds;
+        for (auto id : { "reaper", "soundly", "kilohearts", "tdrnova", "reaperkeys" }) ds[id] = { ItemStatus::done, 1.0, {} };
+        run("after", 1160, 732, M::after, M::selScope, ds, { "reaper", "soundly", "kilohearts", "tdrnova", "reaperkeys" }, false, {}, {}, dark);
+        std::map<juce::String, ItemStatus> fs = ds;
+        fs["tdrnova"] = { ItemStatus::failed, 0.0, "The setup stopped with an error (5)" };
+        run("failed", 1160, 732, M::finished, M::selScope, fs, { "reaper", "soundly", "kilohearts", "tdrnova", "reaperkeys" }, false, {}, {}, dark);
     }
     Look::get().setMode(Look::system);
     std::printf("snapshots in %s\n", dir.getFullPathName().toRawUTF8());

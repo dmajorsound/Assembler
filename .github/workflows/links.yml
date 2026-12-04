@@ -1,5 +1,5 @@
 # Checks the vendors' download links on a real Mac and PC: after every publish from the admin page, every Monday, and by
-# hand ("Run workflow"). Each link shows as a note in the run: file or web page, file type, what ADA installs from it.
+# hand ("Run workflow"). Each link shows as a note in the run: file or web page, file type, what Assembler installs from it.
 name: Check links
 
 on:
