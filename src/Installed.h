@@ -1,0 +1,39 @@
+#pragma once
+// What is on this computer, and in which version. ADA looks in three places:
+//   - the dmajorsound tools (Ahh!, Alfred, Binocular, OLAAF): exactly like Collector - the plug-in files, the package
+//     receipts (macOS) or the setup's uninstall entry (Windows)
+//   - other items with a "detect" hint in the manifest: the package receipt or the app in Applications (macOS), the
+//     entry in the Apps list (Windows)
+//   - ADA's own record of what it installed (the version, the file at the link, the revision of Bernd's files)
+#include "Manifest.h"
+
+namespace ada {
+
+// What ADA itself installed for an item (kept in ADA's settings)
+struct Record {
+    bool exists = false;
+    juce::String version;          // the version it installed ("" = unknown)
+    juce::String stamp;            // url + auto: the file at the link when ADA downloaded it
+    int rev = 0;                   // files: the revision it copied
+    juce::StringArray files;       // files: where it put them
+    juce::StringArray kbLines;     // files + merge: the shortcut lines it wrote into reaper-kb.ini
+};
+Record readRecord(const juce::String& id);
+void writeRecord(const juce::String& id, const Record& r);
+void removeRecord(const juce::String& id);
+
+struct InstalledInfo {
+    bool present = false;
+    juce::String version;          // "" = there, but the version is unknown
+    juce::StringArray formats;     // plug-ins: the formats found ("vst3", "au", "clap")
+    Record record;                 // ADA's own record
+};
+
+// (runs pkgutil on the Mac: call it from a background thread)
+InstalledInfo detectInstalled(const ItemDef& it, const KnownTool* known);
+
+// the plug-in folders of this system: format -> folder
+std::map<juce::String, juce::File> pluginFolders(bool userLevel);
+juce::String pluginExtension(const juce::String& format);   // "vst3" -> ".vst3", "au" -> ".component"
+
+} // namespace ada

@@ -1,0 +1,345 @@
+// See Manifest.h.
+#include "Manifest.h"
+#include "Net.h"
+#include "Util.h"
+#include "AdaData.h"
+
+namespace ada {
+
+static const char* kKnownList = "https://raw.githubusercontent.com/dmajorsound/Collector/main/tools.json";
+
+#if JUCE_WINDOWS
+static constexpr const char* kOs = "win";
+#else
+static constexpr const char* kOs = "mac";   // (Linux: not shipped; the tests pretend to be a Mac)
+#endif
+
+static juce::String str(const juce::var& v, const char* key) { return v[key].toString().trim(); }
+static bool flag(const juce::var& v, const char* key, bool def) { return v.hasProperty(key) ? (bool)v[key] : def; }
+
+// ---- manifest.json --------------------------------------------------------------------------------------------------
+// Every text is checked: it ends up in the window, in file names and - on the Mac - in the one shell script ADA runs
+// with administrator rights. What doesn't pass is left out.
+
+static bool knownType(const juce::String& t) {
+#if JUCE_WINDOWS
+    return t == "exe" || t == "msi" || t == "zip" || t == "dll";
+#else
+    return t == "pkg" || t == "dmg" || t == "zip" || t == "dylib";
+#endif
+}
+
+static juce::String cleanTarget(juce::String t) {
+    t = t.trim();
+    if (t.isEmpty() || t.length() > 260 || t.contains("..")) return {};
+    for (auto p = t.getCharPointer(); !p.isEmpty(); ++p)
+        if (*p < ' ' || *p == '"' || *p == '`' || *p == '$' || *p == '<' || *p == '>' || *p == '|' || *p == '*' || *p == '?') return {};
+    return t;
+}
+
+bool Catalog::parse(const juce::String& json, Manifest& m) {
+    const juce::var v = juce::JSON::parse(json);
+    if (!v.isObject() || (int)v["schema"] != 1) return false;
+    m = {};
+    m.revision = (int)v["revision"];
+    m.updated = str(v, "updated").substring(0, 40);
+    if (const juce::var msg = v["message"]; msg.isObject()) {
+        m.message.show = flag(msg, "show", false);
+        m.message.title = str(msg, "title").substring(0, 120);
+        m.message.body = str(msg, "body").substring(0, 400);
+        m.message.notes = msg["notes"].toString().trim().substring(0, 4000);
+        m.message.id = str(msg, "id");
+        if (!shownText(m.message.title, 120)) m.message.show = false;
+        if (!shownText(m.message.body, 400)) m.message.body.clear();
+    }
+    if (auto* a = v["items"].getArray())
+        for (auto& t : *a) {
+            ItemDef d;
+            d.id = str(t, "id"); d.name = str(t, "name"); d.what = str(t, "what"); d.group = str(t, "group");
+            d.kind = str(t, "kind"); d.iconPath = str(t, "icon"); d.manual = str(t, "manual");
+            if (!plainId(d.id) || !shownText(d.name, 40)) continue;
+            if (!shownText(d.what, 80)) d.what = d.what.isEmpty() ? juce::String() : d.what.substring(0, 80).replaceCharacters("\r\n\t", "   ");
+            if (!shownText(d.group, 40)) d.group = "Apps and extensions";
+            if (d.kind != "plugin" && d.kind != "app" && d.kind != "extension" && d.kind != "config") d.kind = "app";
+            if (d.iconPath.isNotEmpty() && !repoPath(d.iconPath)) d.iconPath.clear();
+            if (d.manual.isNotEmpty() && !httpsUrl(d.manual)) d.manual.clear();
+            d.visible = flag(t, "visible", true);
+            d.preselect = flag(t, "preselect", true);
+            d.here = flag(t["platforms"], kOs, true);
+            for (auto* f : { "vst3", "au", "clap" })
+                if (flag(t["formats"], f, false)) d.formats.add(f);
+#if JUCE_WINDOWS
+            d.formats.removeString("au");
+#endif
+            const juce::var src = t["source"];
+            d.source = str(src, "type");
+            const juce::var ins = t["install"];
+#if JUCE_WINDOWS
+            d.installType = str(ins, "winType");
+            d.detectId = str(ins, "detectWin");
+#else
+            d.installType = str(ins, "macType");
+            d.detectId = str(ins, "detectMac");
+#endif
+            d.winArgs = str(ins, "winArgs");
+            d.admin = flag(ins, "admin", true);
+            if (d.detectId.isNotEmpty() && !plain(d.detectId, 100, " ._-+()")) d.detectId.clear();
+            // Windows: the setup's switches - "/" or "-" options only, nothing a shell could read
+            juce::StringArray args;
+            for (auto& a2 : juce::StringArray::fromTokens(d.winArgs, " ", "\""))
+                if ((a2.startsWith("/") || a2.startsWith("-")) && plain(a2, 80, "/-=_.:,\\")) args.add(a2);
+            d.winArgs = args.joinIntoString(" ");
+
+            if (d.source == "url") {
+                d.detect = str(src, "detect") == "manual" ? "manual" : "auto";
+                d.version = str(src, "version");
+                d.link = str(src, kOs);
+                if (d.version.isNotEmpty() && !plainTag(d.version)) d.version.clear();
+                if (!httpsUrl(d.link)) d.link.clear();
+                if (d.link.isEmpty()) d.here = false;            // no link for this system: not offered here
+                if (!knownType(d.installType)) continue;
+            } else if (d.source == "github") {
+                d.repo = str(src, "repo");
+                d.stableOnly = str(src, "channel") == "stable";
+                if (!plain(d.repo, 100, "/._-") || d.repo.indexOfChar('/') <= 0 || d.repo.contains("..")) continue;
+                if (!knownType(d.installType)) continue;
+            } else if (d.source == "files") {
+                d.rev = (int)t["rev"];
+                if (auto* fs = t["files"].getArray())
+                    for (auto& f : *fs) {
+                        FileDef fd;
+                        fd.name = str(f, "name"); fd.path = str(f, "path"); fd.sha256 = str(f, "sha256").toLowerCase();
+                        fd.target = cleanTarget(str(f, kOs)); fd.mode = str(f, "mode");
+                        fd.size = (juce::int64)f["size"];
+                        if (!plain(fd.name, 120, " ._-+()") || !repoPath(fd.path) || fd.target.isEmpty()) continue;
+                        if (fd.sha256.isNotEmpty() && !(fd.sha256.length() == 64 && fd.sha256.containsOnly("0123456789abcdef"))) fd.sha256.clear();
+                        if (fd.mode != "add" && fd.mode != "merge") fd.mode = "replace";
+                        d.files.push_back(fd);
+                    }
+                if (d.files.empty()) d.here = false;
+            } else continue;
+
+            bool dup = false;
+            for (auto& x : m.items) dup = dup || x.id == d.id;
+            if (!dup && m.items.size() < 80) m.items.push_back(d);
+        }
+    return true;
+}
+
+// ---- Collector's tools.json: how the dmajorsound installers are driven -----------------------------------------------
+
+void Catalog::parseKnown(const juce::String& json, std::map<juce::String, KnownTool>& known) {
+    const juce::var v = juce::JSON::parse(json);
+    if (!v.isObject() || (int)v["schema"] != 1) return;
+    known.clear();
+    if (auto* a = v["tools"].getArray())
+        for (auto& t : *a) {
+            const juce::var o = t[kOs];
+            if (!o.isObject()) continue;
+            KnownTool k;
+            k.repo = str(t, "repo");
+            k.plugin = str(t, "kind") == "plugin";
+            k.pkg = str(o, "pkg"); k.uninstall = str(o, "uninstall"); k.receipt = str(o, "receipt");
+            k.bundle = str(o, "bundle"); k.file = str(o, "file"); k.appid = str(o, "appid");
+            k.admin = flag(o, "admin", true);
+            if (!plain(k.repo, 60, "._-")) continue;
+            if (k.pkg.isNotEmpty() && !plain(k.pkg, 60, " ._-!")) continue;
+            if (k.uninstall.isNotEmpty() && !plain(k.uninstall, 60, " ._-!")) k.uninstall.clear();
+            if (k.receipt.isNotEmpty() && !plain(k.receipt, 80, ".-_")) continue;
+            if (k.bundle.isNotEmpty() && !plain(k.bundle, 40, "._-")) continue;
+            if (k.file.isNotEmpty() && !plain(k.file, 200, " ._-/\\~%")) continue;
+            if (k.appid.isNotEmpty() && !plain(k.appid, 60, "{}-_ ")) continue;
+            if (auto* f = o["formats"].getDynamicObject())
+                for (auto& p : f->getProperties())
+                    if (plainId(p.name.toString()) && plainId(p.value.toString())) k.formats[p.name.toString()] = p.value.toString();
+            if (auto* al = o["always"].getArray())
+                for (auto& x : *al) if (plainId(x.toString())) k.always.add(x.toString());
+#if JUCE_WINDOWS
+            k.valid = k.appid.isNotEmpty();
+#else
+            k.valid = k.pkg.isNotEmpty();
+#endif
+            if (k.valid) known[k.repo.toLowerCase()] = k;
+        }
+}
+
+const ItemDef* Catalog::Snapshot::item(const juce::String& id) const {
+    for (auto& i : manifest.items) if (i.id == id) return &i;
+    return nullptr;
+}
+
+const KnownTool* Catalog::Snapshot::knownFor(const ItemDef& it) const {
+    if (it.knownRepo.isEmpty()) return nullptr;
+    const auto f = known.find(it.knownRepo.toLowerCase());
+    return f == known.end() ? nullptr : &f->second;
+}
+
+// ---- GitHub releases ------------------------------------------------------------------------------------------------
+
+bool Catalog::assetFits(const juce::String& url, const ItemDef& it, bool known) {
+    if (!url.startsWith("https://github.com/" + it.repo + "/releases/download/") || !httpsUrl(url)) return false;
+    const juce::String low = url.toLowerCase(), name = low.fromLastOccurrenceOf("/", false, false);
+    if (name.contains("uninstall")) return false;
+    if (known) {
+#if JUCE_WINDOWS
+        return name.endsWith("win64.exe");
+#else
+        return name.endsWith("mac.dmg");
+#endif
+    }
+    if (!name.endsWith("." + it.installType)) return false;
+    // a zip could be for either system: it must not name the other one
+#if JUCE_WINDOWS
+    if (it.installType == "zip" && (name.contains("mac") || name.contains("osx") || name.contains("darwin"))) return false;
+#else
+    if (it.installType == "zip" && (name.contains("win") || name.contains("windows"))) return false;
+#endif
+    return true;
+}
+
+// ---- loading --------------------------------------------------------------------------------------------------------
+
+static juce::Image builtInIcon(const juce::String& id) {
+    int size = 0;
+    const juce::String res = id + "_png";
+    if (auto* data = AdaData::getNamedResource(res.toRawUTF8(), size))
+        return juce::ImageFileFormat::loadFrom(data, (size_t)size);
+    return {};
+}
+
+static juce::File manifestCache() { return cacheFolder().getChildFile("manifest.json"); }
+
+static void linkKnown(Manifest& m, const std::map<juce::String, KnownTool>& known) {
+    for (auto& it : m.items) {
+        it.knownRepo.clear();
+        if (it.source != "github" || !it.repo.startsWithIgnoreCase("dmajorsound/")) continue;
+        const juce::String name = it.repo.fromFirstOccurrenceOf("/", false, false).toLowerCase();
+        if (known.count(name)) it.knownRepo = name;
+    }
+}
+
+Catalog::Catalog() : juce::Thread("ADA catalog") {
+    // the list from last time (or the built-in one) first, so the window is never empty
+    parseKnown(juce::String::fromUTF8(AdaData::collector_tools_json, AdaData::collector_tools_jsonSize), s.known);
+    Manifest m;
+    const juce::String cached = manifestCache().loadFileAsString();
+    if (!(cached.isNotEmpty() && parse(cached, m)))
+        parse(juce::String::fromUTF8(AdaData::manifest_builtin_json, AdaData::manifest_builtin_jsonSize), m);
+    linkKnown(m, s.known);
+    s.manifest = m;
+    for (auto& d : m.items) if (auto img = builtInIcon(d.id); img.isValid()) s.icons[d.id] = img;
+    startThread(juce::Thread::Priority::normal);
+}
+
+Catalog::~Catalog() { cancelPendingUpdate(); stopThread(15000); }
+
+void Catalog::refresh() {
+    if (isThreadRunning()) return;
+    { std::lock_guard<std::mutex> l(mu); s.loading = true; s.problem.clear(); s.remote.clear(); }
+    triggerAsyncUpdate();
+    startThread(juce::Thread::Priority::normal);
+}
+
+Catalog::Snapshot Catalog::snapshot() const { std::lock_guard<std::mutex> l(mu); return s; }
+
+void Catalog::handleAsyncUpdate() { if (onChange) onChange(); }
+
+void Catalog::run() {
+    const auto cancelled = [this] { return threadShouldExit(); };
+    // 1. the manifest, and Collector's list of the dmajorsound installers
+    juce::String body; int status = 0;
+    Manifest m;
+    const bool fromNet = httpGet(juce::String(kRaw) + "manifest.json", body, status, 8000, cancelled, 1000000) && parse(body, m);
+    if (threadShouldExit()) return;
+    if (fromNet) { manifestCache().getParentDirectory().createDirectory(); manifestCache().replaceWithText(body); }
+    std::map<juce::String, KnownTool> known;
+    juce::String kb;
+    if (httpGet(kKnownList, kb, status, 6000, cancelled, 300000)) parseKnown(kb, known);
+    if (threadShouldExit()) return;
+    {
+        std::lock_guard<std::mutex> l(mu);
+        if (!known.empty()) s.known = known;
+        if (fromNet) s.manifest = m;
+        linkKnown(s.manifest, s.known);
+        m = s.manifest;
+        known = s.known;
+        s.fromNetwork = fromNet;
+        if (!fromNet)
+            s.problem = status == 404 ? "ADA can't read its list yet: the Ada repository is private or has no manifest.json."
+                                      : "GitHub can't be reached. Check your internet connection, then try again (arrow at the top right).";
+    }
+    triggerAsyncUpdate();
+    // 2. what is newest, item by item
+    for (auto& it : m.items) {
+        if (threadShouldExit()) return;
+        if (!it.here || !it.visible) continue;
+        const Remote r = fetch(it, known);
+        { std::lock_guard<std::mutex> l(mu); s.remote[it.id] = r; }
+        triggerAsyncUpdate();
+    }
+    // 3. icons that aren't built in
+    for (auto& it : m.items) {
+        if (threadShouldExit()) return;
+        bool have;
+        { std::lock_guard<std::mutex> l(mu); have = s.icons[it.id].isValid(); }
+        if (have || it.iconPath.isEmpty()) continue;
+        juce::MemoryBlock mb; int st = 0;
+        if (httpGetData(juce::String(kRaw) + it.iconPath, mb, st, 6000, cancelled, 1000000)) {
+            auto img = juce::ImageFileFormat::loadFrom(mb.getData(), mb.getSize());
+            std::lock_guard<std::mutex> l(mu); s.icons[it.id] = img;
+        }
+    }
+    { std::lock_guard<std::mutex> l(mu); s.loading = false; }
+    triggerAsyncUpdate();
+}
+
+Remote Catalog::fetch(const ItemDef& it, const std::map<juce::String, KnownTool>& known) {
+    Remote r;
+    const auto cancelled = [this] { return threadShouldExit(); };
+    if (it.source == "files") {
+        r.state = 1;
+        r.version = "r" + juce::String(it.rev);
+        for (auto& f : it.files) r.size += f.size;
+        return r;
+    }
+    if (it.source == "url") {
+        r.asset = it.link;
+        const Probe p = probe(it.link, 8000, cancelled);
+        if (it.detect == "manual") {
+            r.state = it.version.isNotEmpty() ? 1 : 2;
+            r.version = it.version;
+            if (r.state == 2) r.error = "no version";
+        } else {
+            r.state = p.ok ? 1 : 2;
+            r.stamp = p.stamp;
+            if (!p.ok) r.error = p.error;
+        }
+        if (p.ok && p.size > 0) r.size = p.size;
+        return r;
+    }
+    // github: the newest release (betas included unless Bernd picked "stable only")
+    const bool isKnown = it.knownRepo.isNotEmpty() && known.count(it.knownRepo);
+    juce::String body; int status = 0;
+    const juce::String api = "https://api.github.com/repos/" + it.repo + (it.stableOnly ? "/releases/latest" : "/releases?per_page=1");
+    if (httpGet(api, body, status, 6000, cancelled)) {
+        const juce::var v = juce::JSON::parse(body);
+        const juce::var first = v.isArray() ? (v.size() > 0 ? v[0] : juce::var()) : v;
+        r.version = first["tag_name"].toString();
+        r.page = first["html_url"].toString();
+        if (!plainTag(r.version) || !httpsUrl(r.page)) { r.version.clear(); r.page.clear(); }
+        if (auto* files = first["assets"].getArray())
+            for (auto& f : *files) {
+                const juce::String u = f["browser_download_url"].toString();
+                if (assetFits(u, it, isKnown)) { r.asset = u; r.size = (juce::int64)f["size"]; break; }
+            }
+        r.state = r.version.isNotEmpty() ? 1 : 2;
+        if (r.state == 2) r.error = "no release";
+        else if (r.asset.isEmpty()) r.error = "no installer for this system";
+    } else {
+        r.state = 2;
+        r.error = status == 0 ? "no connection" : status == 404 ? "no release" : "GitHub answered " + juce::String(status);
+    }
+    return r;
+}
+
+} // namespace ada

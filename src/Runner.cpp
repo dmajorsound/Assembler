@@ -1,0 +1,583 @@
+// See Runner.h.
+#include "Runner.h"
+#include "Net.h"
+#include "Reaper.h"
+#include "Util.h"
+#include <juce_cryptography/juce_cryptography.h>
+
+#if JUCE_WINDOWS
+ #ifndef NOMINMAX
+  #define NOMINMAX
+ #endif
+ #include <windows.h>
+ #include <shellapi.h>
+#endif
+
+namespace ada {
+
+static const juce::String dotSep = juce::String(juce::CharPointer_UTF8(" \xc2\xb7 "));
+static const juce::String ellipsis = juce::String(juce::CharPointer_UTF8(" \xe2\x80\xa6"));
+
+juce::File workFolder() { return cacheFolder().getChildFile("run"); }
+
+juce::String downloadName(const PlanItem& it) {
+    if (it.isKnown) {
+#if JUCE_WINDOWS
+        return it.item.id + ".exe";
+#else
+        return it.item.id + ".dmg";
+#endif
+    }
+    return it.item.id + "." + it.item.installType;   // (id: a-z 0-9 dash, type: one of a few words)
+}
+
+juce::String extensionName(const PlanItem& it) {
+    const juce::String ext = "." + it.item.installType;   // .dylib / .dll
+    juce::String n = it.remote.asset.upToFirstOccurrenceOf("?", false, false).fromLastOccurrenceOf("/", false, false);
+    n = juce::URL::removeEscapeChars(n);
+    if (plain(n, 80, "._-") && n.endsWithIgnoreCase(ext) && !n.startsWith(".")) return n;
+    return "reaper_" + it.item.id.replaceCharacter('-', '_') + ext;
+}
+
+Runner::Runner() : juce::Thread("ADA runner") {}
+Runner::~Runner() { stopRequested = true; cancelPendingUpdate(); stopThread(60000); }
+
+void Runner::start(const Plan& p) {
+    if (running.load()) return;
+    stopThread(1000);
+    plan = p;
+    stamps.clear();
+    {
+        std::lock_guard<std::mutex> l(mu);
+        st.clear();
+        if (plan.backup) st["backup"] = {};
+        for (auto& it : plan.items) st[it.item.id] = {};
+        cur.clear();
+    }
+    stopRequested = false;
+    running = true;
+    startThread(juce::Thread::Priority::normal);
+}
+
+void Runner::cancel() { stopRequested = true; }
+
+std::map<juce::String, ItemStatus> Runner::status() const { std::lock_guard<std::mutex> l(mu); return st; }
+juce::String Runner::current() const { std::lock_guard<std::mutex> l(mu); return cur; }
+ItemStatus Runner::get(const juce::String& id) const { std::lock_guard<std::mutex> l(mu); auto f = st.find(id); return f == st.end() ? ItemStatus() : f->second; }
+
+void Runner::set(const juce::String& id, ItemStatus::Phase ph, double prog, const juce::String& note) {
+    { std::lock_guard<std::mutex> l(mu); auto& s = st[id]; s.phase = ph; s.progress = prog; s.note = note; }
+    triggerAsyncUpdate();
+}
+
+void Runner::handleAsyncUpdate() {
+    if (onChange) onChange();
+    if (!running.load() && onFinished) onFinished();
+}
+
+// ---- the run ----------------------------------------------------------------------------------------------------------
+
+void Runner::run() {
+    const juce::File dir = workFolder();
+    dir.deleteRecursively();
+    dir.createDirectory();
+    logLine("---- run with " + juce::String((int)plan.items.size()) + " item(s)");
+
+    // 1. the backup of REAPER's settings
+    if (plan.backup) {
+        { std::lock_guard<std::mutex> l(mu); cur = "Backing up your REAPER settings" + ellipsis; }
+        set("backup", ItemStatus::installing, 1.0);
+        juce::String err;
+        const juce::File zip = backupReaperSettings(err);
+        if (zip.existsAsFile()) set("backup", ItemStatus::done, 1.0, "Saved in Documents/ADA Backups");
+        else if (err == "nothing to back up" || err.startsWith("REAPER's folder")) set("backup", ItemStatus::done, 1.0, "Nothing to back up yet");
+        else {
+            // without a backup, Bernd's files don't go in: the student's settings stay as they are
+            set("backup", ItemStatus::failed, 0, "The backup didn't work: " + err);
+            for (auto& it : plan.items) if (it.item.isFiles()) set(it.item.id, ItemStatus::cancelled, 0, "Not copied: the backup didn't work");
+        }
+    }
+
+    // 2. downloads, one after the other (their progress shows in the rows)
+    std::vector<PlanItem*> ready;
+    const int n = (int)plan.items.size();
+    for (int i = 0; i < n; i++) {
+        auto& it = plan.items[(size_t)i];
+        if (get(it.item.id).phase == ItemStatus::cancelled) continue;
+        if (stopRequested.load()) { set(it.item.id, ItemStatus::cancelled); continue; }
+        { std::lock_guard<std::mutex> l(mu); cur = juce::String(i + 1) + " of " + juce::String(n) + dotSep + it.item.name
+                                                   + (it.remote.version.isNotEmpty() ? " " + shownVersion(it.remote.version) : juce::String()); }
+        if (fetchItem(it, dir)) ready.push_back(&it);
+    }
+
+    // 3. what ADA copies itself: Bernd's files, REAPER extensions
+    std::vector<PlanItem*> installers;
+    for (auto* it : ready) {
+        if (stopRequested.load()) { set(it->item.id, ItemStatus::cancelled); continue; }
+        if (it->item.isFiles()) installFiles(*it, dir);
+        else if (!it->isKnown && (it->item.installType == "dylib" || it->item.installType == "dll")) installExtension(*it, dir);
+        else installers.push_back(it);
+    }
+
+    // 4. the installers, with administrator rights asked for once
+    if (!installers.empty()) {
+        if (stopRequested.load()) for (auto* it : installers) set(it->item.id, ItemStatus::cancelled);
+        else {
+            { std::lock_guard<std::mutex> l(mu); cur = "Installing" + ellipsis; }
+            triggerAsyncUpdate();
+            installAll(installers, dir);
+        }
+    }
+
+    // 5. what worked is remembered (versions, the file at the link)
+    for (auto& it : plan.items)
+        if (get(it.item.id).phase == ItemStatus::done && !it.item.isFiles()) remember(it);
+
+    dir.deleteRecursively();
+    { std::lock_guard<std::mutex> l(mu); cur.clear(); }
+    running = false;
+    triggerAsyncUpdate();
+}
+
+static bool sha256Matches(const juce::File& f, const juce::String& want) {
+    if (want.isEmpty()) return true;
+    juce::FileInputStream in(f);
+    if (!in.openedOk()) return false;
+    return juce::SHA256(in).toHexString().equalsIgnoreCase(want);
+}
+
+bool Runner::fetchItem(PlanItem& it, const juce::File& dir) {
+    const juce::String id = it.item.id;
+    const auto cancelled = [this] { return stopRequested.load() || threadShouldExit(); };
+    set(id, ItemStatus::downloading, 0.0);
+    if (it.item.isFiles()) {
+        // Bernd's files from the Ada repository, checked against the checksum the admin page wrote
+        juce::int64 total = 0, done = 0;
+        for (auto& f : it.item.files) total += juce::jmax((juce::int64)1, f.size);
+        const juce::File sub = dir.getChildFile(id);
+        sub.createDirectory();
+        int k = 0;
+        for (auto& f : it.item.files) {
+            const juce::File target = sub.getChildFile(juce::String(k++) + "_" + f.name);
+            juce::String err;
+            const juce::int64 base = done, part = juce::jmax((juce::int64)1, f.size);
+            const bool ok = download(juce::String(kRaw) + f.path.replace(" ", "%20"), target,
+                                     [this, id, base, part, total](double p) {
+                                         std::lock_guard<std::mutex> l(mu);
+                                         st[id].progress = total > 0 ? juce::jlimit(0.0, 1.0, ((double)base + juce::jmax(0.0, p) * (double)part) / (double)total) : -1.0;
+                                         triggerAsyncUpdate();
+                                     }, cancelled, err);
+            if (!ok) {
+                logLine(id + ": " + f.name + ": download failed: " + err);
+                set(id, cancelled() ? ItemStatus::cancelled : ItemStatus::failed, 0.0, "Download failed: " + err);
+                return false;
+            }
+            if (!sha256Matches(target, f.sha256)) {
+                logLine(id + ": " + f.name + ": checksum doesn't match");
+                set(id, ItemStatus::failed, 0.0, "A file arrived damaged. Try again.");
+                return false;
+            }
+            done += part;
+        }
+        set(id, ItemStatus::waiting, 1.0, "Downloaded");
+        return true;
+    }
+    if (it.remote.asset.isEmpty()) { set(id, ItemStatus::failed, 0.0, "No download for this system"); return false; }
+    const juce::File target = dir.getChildFile(downloadName(it));   // (a name ADA chose: nothing from the network)
+    juce::String err, stamp;
+    const bool ok = download(it.remote.asset, target,
+                             [this, id](double p) { std::lock_guard<std::mutex> l(mu); st[id].progress = p; triggerAsyncUpdate(); },
+                             cancelled, err, &stamp);
+    if (!ok) {
+        logLine(id + ": download failed: " + err + " (" + it.remote.asset + ")");
+        set(id, cancelled() ? ItemStatus::cancelled : ItemStatus::failed, 0.0, "Download failed: " + err);
+        return false;
+    }
+    { std::lock_guard<std::mutex> l(mu); stamps[id] = stamp; }
+    set(id, ItemStatus::waiting, 1.0, "Downloaded");
+    return true;
+}
+
+// ---- Bernd's files ----------------------------------------------------------------------------------------------------
+
+void Runner::installFiles(PlanItem& it, const juce::File& dir) {
+    const juce::String id = it.item.id;
+    set(id, ItemStatus::installing, 1.0);
+    { std::lock_guard<std::mutex> l(mu); cur = "Copying " + it.item.name + ellipsis; }
+    Record rec = readRecord(id);
+    Record next;
+    next.rev = it.item.rev;
+    next.version = "r" + juce::String(it.item.rev);
+    next.kbLines = rec.kbLines;
+    const juce::File sub = dir.getChildFile(id);
+    juce::String problem;
+    int k = 0;
+    for (auto& f : it.item.files) {
+        const juce::File src = sub.getChildFile(juce::String(k++) + "_" + f.name);
+        const juce::File folder = resolveTarget(f.target);
+        if (folder == juce::File()) { problem = f.name + ": the folder isn't allowed"; logLine(id + ": " + problem + " (" + f.target + ")"); continue; }
+        if (!folder.createDirectory()) { problem = f.name + ": the folder can't be made"; continue; }
+        const juce::File dst = folder.getChildFile(f.name);
+        if (f.mode == "add" && dst.exists()) { next.files.add(dst.getFullPathName()); continue; }   // the student's copy stays
+        // replace (and merge): the student's old file is kept next to it, when it was different
+        if (dst.existsAsFile() && !dst.hasIdenticalContentTo(src) && !rec.files.contains(dst.getFullPathName())) {
+            const juce::File bak = dst.getSiblingFile(dst.getFileNameWithoutExtension() + " (before ADA " + juce::Time::getCurrentTime().formatted("%Y-%m-%d") + ")" + dst.getFileExtension());
+            if (!bak.exists()) dst.copyFileTo(bak);
+        }
+        if (!src.copyFileTo(dst)) { problem = f.name + ": can't be copied"; logLine(id + ": " + problem + " -> " + dst.getFullPathName()); continue; }
+        next.files.add(dst.getFullPathName());
+        logLine(id + ": " + f.name + " -> " + dst.getFullPathName());
+        // merge: Bernd's shortcuts go into reaper-kb.ini too, so REAPER uses them right away
+        if (f.mode == "merge") {
+            const juce::File kb = reaperKb();
+            if (!kb.getParentDirectory().isDirectory()) continue;   // (no REAPER yet: the file in KeyMaps is enough)
+            juce::StringArray written;
+            const juce::String merged = mergeKeymap(kb.loadFileAsString(), src.loadFileAsString(), plan.keepOwnKeys, rec.kbLines, written);
+            if (kb.replaceWithText(merged, false, false, "\n")) next.kbLines = written;
+            else problem = "reaper-kb.ini can't be written";
+        }
+    }
+    if (problem.isNotEmpty()) { set(id, ItemStatus::failed, 1.0, problem); return; }
+    writeRecord(id, next);
+    set(id, ItemStatus::done, 1.0);
+}
+
+// ---- REAPER extensions (.dylib / .dll): into REAPER's UserPlugins folder ---------------------------------------------
+
+void Runner::installExtension(PlanItem& it, const juce::File& dir) {
+    const juce::String id = it.item.id;
+    set(id, ItemStatus::installing, 1.0);
+    const juce::File src = dir.getChildFile(downloadName(it));
+    const juce::File folder = reaperFolder().getChildFile("UserPlugins");
+    const juce::File dst = folder.getChildFile(extensionName(it));
+    if (!folder.createDirectory() || !src.copyFileTo(dst)) {
+        set(id, ItemStatus::failed, 1.0, "Can't be copied into REAPER's UserPlugins folder. Quit REAPER and try again.");
+        return;
+    }
+    logLine(id + ": -> " + dst.getFullPathName());
+    Record r = readRecord(id);
+    r.files = { dst.getFullPathName() };
+    writeRecord(id, r);
+    set(id, ItemStatus::done, 1.0, "Restart REAPER to load it");
+}
+
+void Runner::remember(const PlanItem& it) {
+    Record r = readRecord(it.item.id);
+    r.version = it.item.source == "url" && it.item.detect != "manual" ? juce::String() : it.remote.version;
+    juce::String s;
+    { std::lock_guard<std::mutex> l(mu); if (stamps.count(it.item.id)) s = stamps[it.item.id]; }
+    // the stamp the window compares with is the one from asking the server (HEAD); the download's own is the fallback
+    r.stamp = it.remote.stamp.isNotEmpty() ? it.remote.stamp : s;
+    writeRecord(it.item.id, r);
+}
+
+// The status file the installer script (macOS) or the elevated copy of ADA (Windows) writes, one line per step:
+//   start <id> | ok <id> | fail <id> <reason>
+void Runner::readStatusFile(const juce::File& f, const std::vector<PlanItem*>& items) {
+    for (auto& line : juce::StringArray::fromLines(f.loadFileAsString())) {
+        const juce::String word = line.upToFirstOccurrenceOf(" ", false, false);
+        const juce::String rest = line.fromFirstOccurrenceOf(" ", false, false);
+        const juce::String id = rest.upToFirstOccurrenceOf(" ", false, false);
+        if (!plainId(id)) continue;
+        const PlanItem* item = nullptr;
+        for (auto* it : items) if (it->item.id == id) item = it;
+        if (item == nullptr) continue;
+        const ItemStatus now = get(id);
+        if (word == "start" && now.phase == ItemStatus::waiting) {
+            set(id, ItemStatus::installing, 1.0);
+            std::lock_guard<std::mutex> l(mu); cur = "Installing " + item->item.name + ellipsis;
+        }
+        else if (word == "ok" && now.phase != ItemStatus::done) set(id, ItemStatus::done, 1.0);
+        else if (word == "fail" && now.phase != ItemStatus::failed) {
+            const juce::String why = rest.fromFirstOccurrenceOf(" ", false, false);
+            set(id, ItemStatus::failed, 0.0, why == "mount" ? "The download couldn't be opened"
+                                           : why == "missing" ? "No installer or app found in the download"
+                                           : why == "unpack" ? "The zip couldn't be unpacked"
+                                           : "The installer stopped with an error (see the log)");
+        }
+    }
+}
+
+// ---- macOS: the install script (built on every system, so the Linux test can check it) ----------------------------
+
+// The choices file for `installer -applyChoiceChangesXML`: every choice the tool's installer has, on or off.
+static bool writeChoices(const PlanItem& it, const juce::File& f) {
+    juce::String x = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
+                     "<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n"
+                     "<plist version=\"1.0\"><array>\n";
+    for (auto& c : it.choices)
+        x << "<dict><key>attributeSetting</key><integer>" << (it.on.contains(c) ? 1 : 0) << "</integer>"
+          << "<key>choiceAttribute</key><string>selected</string>"
+          << "<key>choiceIdentifier</key><string>" << c << "</string></dict>\n";   // (ids: a-z, 0-9, dash only)
+    x << "</array></plist>\n";
+    return f.replaceWithText(x, false, false, "\n");
+}
+
+// the shell lines that install whatever is in folder "$1": the first package (not an uninstaller), else the first app
+static const char* kInstallFrom =
+    "install_from() {\n"
+    "  P=$(/usr/bin/find \"$1\" -maxdepth 3 -name '*.pkg' ! -iname '*uninstall*' 2>/dev/null | /usr/bin/head -n 1)\n"
+    "  if [ -n \"$P\" ]; then /usr/sbin/installer -pkg \"$P\" -target / >> \"$L\" 2>&1; return $?; fi\n"
+    "  A=$(/usr/bin/find \"$1\" -maxdepth 3 -name '*.app' -prune ! -iname '*uninstall*' 2>/dev/null | /usr/bin/head -n 1)\n"
+    "  if [ -n \"$A\" ]; then\n"
+    "    N=$(/usr/bin/basename \"$A\")\n"
+    "    /bin/rm -rf \"/Applications/$N\"\n"
+    "    /usr/bin/ditto \"$A\" \"/Applications/$N\" >> \"$L\" 2>&1; return $?\n"
+    "  fi\n"
+    "  return 99\n"
+    "}\n";
+
+juce::String macInstallScript(const std::vector<PlanItem*>& items, const juce::File& dir, const juce::File& status, const juce::File& log) {
+    juce::String sh;
+    sh << "#!/bin/sh\n"
+       << "# Written by ADA (HTL Spengergasse): installs what you picked, one after the other.\n"
+       << "# Runs once, with administrator rights, then this folder is deleted.\n"
+       << "S=" << shellQuote(status.getFullPathName()) << "\n"
+       << "L=" << shellQuote(log.getFullPathName()) << "\n"
+       << kInstallFrom;
+    for (auto* it : items) {
+        const juce::String id = it->item.id;   // (a-z, 0-9, dash: safe inside the echo lines below)
+        const juce::String file = shellQuote(dir.getChildFile(downloadName(*it)).getFullPathName());
+        const juce::String type = it->isKnown ? juce::String("dmg") : it->item.installType;
+        sh << "\n# ---- " << id << "\n"
+           << "echo \"start " << id << "\" >> \"$S\"\n";
+        if (type == "pkg") {
+            sh << "if /usr/sbin/installer -pkg " << file << " -target / >> \"$L\" 2>&1; then echo \"ok " << id << "\" >> \"$S\"; "
+               << "else echo \"fail " << id << " installer\" >> \"$S\"; fi\n";
+        } else if (type == "dmg") {
+            juce::String choices, run;
+            if (it->isKnown) {
+                const juce::String pkg = shellQuote(it->known.pkg);
+                if (!it->choices.isEmpty()) {
+                    const juce::File cf = dir.getChildFile(id + "-choices.plist");
+                    if (writeChoices(*it, cf)) choices = " -applyChoiceChangesXML " + shellQuote(cf.getFullPathName());
+                }
+                run << "  if [ ! -e \"$M\"/" << pkg << " ]; then\n"
+                    << "    echo \"fail " << id << " missing\" >> \"$S\"\n"
+                    << "  elif /usr/sbin/installer -pkg \"$M\"/" << pkg << " -target /" << choices << " >> \"$L\" 2>&1; then\n"
+                    << "    echo \"ok " << id << "\" >> \"$S\"\n"
+                    << "  else\n"
+                    << "    echo \"fail " << id << " installer\" >> \"$S\"\n"
+                    << "  fi\n";
+            } else {
+                run << "  install_from \"$M\"; R=$?\n"
+                    << "  if [ $R -eq 0 ]; then echo \"ok " << id << "\" >> \"$S\"; elif [ $R -eq 99 ]; then echo \"fail " << id << " missing\" >> \"$S\"; "
+                    << "else echo \"fail " << id << " installer\" >> \"$S\"; fi\n";
+            }
+            // (a disk image with a license agreement waits for "Y": yes answers it)
+            sh << "M=$(/usr/bin/mktemp -d /tmp/ada-mount.XXXXXX)\n"
+               << "if [ -z \"$M\" ]; then\n"
+               << "  echo \"fail " << id << " mount\" >> \"$S\"\n"
+               << "elif /usr/bin/yes | /usr/bin/hdiutil attach -nobrowse -noautoopen -noverify -quiet -mountpoint \"$M\" " << file << " >> \"$L\" 2>&1; then\n"
+               << run
+               << "  /usr/bin/hdiutil detach -quiet \"$M\" >/dev/null 2>&1 || /usr/bin/hdiutil detach -force -quiet \"$M\" >/dev/null 2>&1\n"
+               << "  rmdir \"$M\" 2>/dev/null\n"
+               << "else\n"
+               << "  rmdir \"$M\" 2>/dev/null\n"
+               << "  echo \"fail " << id << " mount\" >> \"$S\"\n"
+               << "fi\n";
+        } else if (type == "zip") {
+            sh << "X=$(/usr/bin/mktemp -d /tmp/ada-unzip.XXXXXX)\n"
+               << "if [ -n \"$X\" ] && /usr/bin/ditto -x -k " << file << " \"$X\" >> \"$L\" 2>&1; then\n"
+               << "  install_from \"$X\"; R=$?\n"
+               << "  if [ $R -eq 0 ]; then echo \"ok " << id << "\" >> \"$S\"; elif [ $R -eq 99 ]; then echo \"fail " << id << " missing\" >> \"$S\"; "
+               << "else echo \"fail " << id << " installer\" >> \"$S\"; fi\n"
+               << "else\n"
+               << "  echo \"fail " << id << " unpack\" >> \"$S\"\n"
+               << "fi\n"
+               << "[ -n \"$X\" ] && /bin/rm -rf \"$X\"\n";
+        } else {
+            sh << "echo \"fail " << id << " installer\" >> \"$S\"\n";
+        }
+    }
+    sh << "\n/usr/bin/killall -9 AudioComponentRegistrar >/dev/null 2>&1\n"   // hosts read the Audio Unit list again
+       << "echo \"end\" >> \"$S\"\nexit 0\n";
+    return sh;
+}
+
+#if JUCE_MAC
+// ---- macOS: one script, one password --------------------------------------------------------------------------------
+void Runner::installAll(const std::vector<PlanItem*>& items, const juce::File& dir) {
+    const juce::File status = dir.getChildFile("status.txt"), script = dir.getChildFile("install.sh");
+    status.replaceWithText({});
+    const juce::File log = logFile();
+    log.getParentDirectory().createDirectory();
+    // Everything in the script that isn't ADA's own text is quoted (shellQuote) and was checked before:
+    // ids (a-z, 0-9, dash), package names of the dmajorsound tools, ADA's own file paths.
+    const juce::String sh = macInstallScript(items, dir, status, log);
+    if (!script.replaceWithText(sh, false, false, "\n")) { for (auto* it : items) set(it->item.id, ItemStatus::failed, 0, "ADA can't write to its cache folder"); return; }
+    logLine("install script: " + script.getFullPathName());
+    const juce::String path = script.getFullPathName().replace("\\", "\\\\").replace("\"", "\\\"");
+    const juce::String as = "do shell script \"/bin/sh \" & quoted form of \"" + path + "\" with administrator privileges "
+                            "with prompt \"ADA wants to install what you picked. Quit your DAW first.\"";
+    juce::ChildProcess p;
+    if (!p.start(juce::StringArray { "/usr/bin/osascript", "-e", as }, juce::ChildProcess::wantStdErr | juce::ChildProcess::wantStdOut)) {
+        for (auto* it : items) set(it->item.id, ItemStatus::failed, 0, "The installer couldn't be started");
+        return;
+    }
+    juce::MemoryOutputStream out;
+    while (p.isRunning()) {
+        char buf[512];
+        const int got = p.readProcessOutput(buf, (int)sizeof(buf));
+        if (got > 0) out.write(buf, (size_t)got);
+        readStatusFile(status, items);
+        juce::Thread::sleep(150);
+    }
+    for (;;) { char buf[512]; const int got = p.readProcessOutput(buf, (int)sizeof(buf)); if (got <= 0) break; out.write(buf, (size_t)got); }
+    readStatusFile(status, items);
+    const juce::String said = out.toString();
+    const bool refused = said.contains("-128") || said.containsIgnoreCase("User canceled");
+    if (said.isNotEmpty()) logLine("osascript: " + said.trim());
+    for (auto* it : items) {
+        const auto s = get(it->item.id);
+        if (s.phase != ItemStatus::done && s.phase != ItemStatus::failed && s.phase != ItemStatus::cancelled)
+            set(it->item.id, refused ? ItemStatus::cancelled : ItemStatus::failed, 0, refused ? "Cancelled" : "The installer didn't finish (see the log)");
+    }
+}
+
+#elif JUCE_WINDOWS
+// ---- Windows: the setups; those that need administrator rights through one elevated copy of ADA ----------------------
+static juce::StringArray setupArgs(const PlanItem& it) {
+    juce::StringArray a;
+    if (it.isKnown) {
+        a.addArray({ "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/SP-" });
+        if (!it.on.isEmpty()) a.add("/COMPONENTS=" + it.on.joinIntoString(","));
+    } else a.addTokens(it.item.winArgs, " ", "");
+    a.removeEmptyStrings();
+    return a;
+}
+
+// runs one program and waits for it (setups: up to 20 minutes); returns its exit code, -1 when it couldn't start
+static int runAndWait(const juce::String& exe, const juce::StringArray& args) {
+    juce::StringArray cmd; cmd.add(exe); cmd.addArray(args);
+    juce::ChildProcess p;
+    if (!p.start(cmd, 0)) return -1;
+    if (!p.waitForProcessToFinish(20 * 60 * 1000)) { p.kill(); return -2; }
+    return (int)p.getExitCode();
+}
+
+static bool success(int rc) { return rc == 0 || rc == 3010 || rc == 1641; }   // (msi: 3010/1641 = done, restart later)
+
+static juce::File msiexec() { return juce::File::getSpecialLocation(juce::File::windowsSystemDirectory).getChildFile("msiexec.exe"); }
+
+// msiexec /i <file> /qn /norestart: a .msi without any window
+static int runMsi(const juce::File& msi) {
+    juce::StringArray a;
+    a.add("/i"); a.add(msi.getFullPathName()); a.add("/qn"); a.add("/norestart");
+    return runAndWait(msiexec().getFullPathName(), a);
+}
+
+// a zip: unpacked next to it; the setup inside (a .msi, or an .exe called setup / install, else the first .exe)
+static juce::File setupInZip(const juce::File& zip, const juce::File& into) {
+    juce::ZipFile z(zip);
+    if (z.getNumEntries() == 0 || !z.uncompressTo(into, true).wasOk()) return {};
+    juce::File exe, msi, named;
+    for (const auto& e : juce::RangedDirectoryIterator(into, true, "*", juce::File::findFiles)) {
+        const juce::File f = e.getFile();
+        int depth = 0;
+        const juce::String rel = f.getRelativePathFrom(into);
+        for (int i = 0; i < rel.length(); i++) if (rel[i] == '\\' || rel[i] == '/') depth++;
+        if (depth > 1) continue;   // (the top two levels only)
+        const juce::String n = f.getFileName().toLowerCase();
+        if (n.contains("uninstall")) continue;
+        if (n.endsWith(".msi") && msi == juce::File()) msi = f;
+        if (n.endsWith(".exe")) { if (exe == juce::File()) exe = f; if ((n.contains("setup") || n.contains("install")) && named == juce::File()) named = f; }
+    }
+    return msi != juce::File() ? msi : named != juce::File() ? named : exe;
+}
+
+void Runner::installAll(const std::vector<PlanItem*>& items, const juce::File& dir) {
+    const juce::File status = dir.getChildFile("status.txt"), jobs = dir.getChildFile("jobs.json");
+    status.replaceWithText({});
+    juce::Array<juce::var> list;
+    std::vector<std::pair<PlanItem*, juce::File>> mine;
+    for (auto* it : items) {
+        juce::File setup = dir.getChildFile(downloadName(*it));
+        if (!it->isKnown && it->item.installType == "zip") {
+            setup = setupInZip(setup, dir.getChildFile(it->item.id + "-unzipped"));
+            if (setup == juce::File()) { set(it->item.id, ItemStatus::failed, 0, "No setup found in the zip"); continue; }
+        }
+        const bool admin = it->isKnown ? it->known.admin : it->item.admin;
+        if (!admin) { mine.push_back({ it, setup }); continue; }
+        auto* o = new juce::DynamicObject();
+        o->setProperty("id", it->item.id);
+        o->setProperty("file", setup.getFullPathName());
+        juce::Array<juce::var> a;
+        for (auto& s : setupArgs(*it)) a.add(s);
+        o->setProperty("args", a);
+        list.add(juce::var(o));
+    }
+    bool refused = false;
+    if (!list.isEmpty()) {
+        auto* root = new juce::DynamicObject();
+        root->setProperty("status", status.getFullPathName());
+        root->setProperty("jobs", list);
+        jobs.replaceWithText(juce::JSON::toString(juce::var(root)));
+        const juce::String self = juce::File::getSpecialLocation(juce::File::currentExecutableFile).getFullPathName();
+        const juce::String params = "--ada-jobs \"" + jobs.getFullPathName() + "\"";
+        SHELLEXECUTEINFOW sei {};
+        sei.cbSize = sizeof(sei);
+        sei.fMask = SEE_MASK_NOCLOSEPROCESS;
+        sei.lpVerb = L"runas";
+        sei.lpFile = self.toWideCharPointer();
+        sei.lpParameters = params.toWideCharPointer();
+        sei.nShow = SW_HIDE;
+        if (ShellExecuteExW(&sei) && sei.hProcess != nullptr) {
+            while (WaitForSingleObject(sei.hProcess, 150) == WAIT_TIMEOUT) readStatusFile(status, items);
+            CloseHandle(sei.hProcess);
+        } else refused = GetLastError() == ERROR_CANCELLED;
+        readStatusFile(status, items);
+    }
+    // setups without administrator rights: ADA runs them itself
+    for (auto& [it, setup] : mine) {
+        if (stopRequested.load()) { set(it->item.id, ItemStatus::cancelled); continue; }
+        set(it->item.id, ItemStatus::installing, 1.0);
+        { std::lock_guard<std::mutex> l(mu); cur = "Installing " + it->item.name + ellipsis; }
+        int rc;
+        if (setup.hasFileExtension("msi")) rc = runMsi(setup);
+        else rc = runAndWait(setup.getFullPathName(), setupArgs(*it));
+        logLine(it->item.id + ": setup ended with " + juce::String(rc));
+        set(it->item.id, success(rc) ? ItemStatus::done : ItemStatus::failed, 1.0, success(rc) ? juce::String() : "The setup stopped with an error (" + juce::String(rc) + ")");
+    }
+    for (auto* it : items) {
+        const auto s = get(it->item.id);
+        if (s.phase == ItemStatus::waiting || s.phase == ItemStatus::installing)
+            set(it->item.id, refused ? ItemStatus::cancelled : ItemStatus::failed, 0, refused ? "Cancelled" : "The setup didn't finish (see the log)");
+    }
+}
+
+int Runner::runElevatedJobs(const juce::File& jobFile) {
+    const juce::var root = juce::JSON::parse(jobFile.loadFileAsString());
+    const juce::File status(root["status"].toString());
+    const juce::File folder = jobFile.getParentDirectory();
+    // only what ADA itself put there: the status file and setups inside the job file's folder
+    if (status.getParentDirectory() != folder || folder.getFileName() != "run") return 2;
+    const auto step = [&status](const juce::String& s) { status.appendText(s + "\n"); };
+    if (auto* jobs = root["jobs"].getArray())
+        for (auto& j : *jobs) {
+            const juce::String id = j["id"].toString();
+            if (!plainId(id)) continue;
+            step("start " + id);
+            const juce::File f(j["file"].toString());
+            if (!f.isAChildOf(folder) || !(f.hasFileExtension("exe") || f.hasFileExtension("msi")) || !f.existsAsFile()) { step("fail " + id + " missing"); continue; }
+            juce::StringArray args;
+            if (auto* a = j["args"].getArray()) for (auto& x : *a) if (x.toString().startsWith("/") || x.toString().startsWith("-")) args.add(x.toString());
+            const int rc = f.hasFileExtension("msi") ? runMsi(f) : runAndWait(f.getFullPathName(), args);
+            logLine(id + ": setup ended with " + juce::String(rc));
+            step((success(rc) ? "ok " : "fail ") + id + (success(rc) ? juce::String() : " installer"));
+        }
+    return 0;
+}
+
+#else
+// ---- Linux: not shipped. Pretends to install, so the window can be tried out. ------------------------------------
+void Runner::installAll(const std::vector<PlanItem*>& items, const juce::File&) {
+    for (auto* it : items) { set(it->item.id, ItemStatus::installing, 1.0); juce::Thread::sleep(300); set(it->item.id, ItemStatus::done, 1.0); }
+}
+#endif
+
+#if !JUCE_WINDOWS
+int Runner::runElevatedJobs(const juce::File&) { return 2; }
+#endif
+
+} // namespace ada

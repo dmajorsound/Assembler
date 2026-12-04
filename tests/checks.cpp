@@ -1,0 +1,119 @@
+// Linux checks (not shipped), run by the GitHub build:
+//   1. the built-in manifest and a manifest like the admin page writes are read correctly
+//   2. merging shortcuts keeps the student's own, replaces ADA's old ones and takes out what Bernd removed
+//   3. Bernd's file targets stay inside the home folder
+//   4. the macOS install script for every kind of download is written into a folder (the build checks it with sh -n and
+//      runs it with stand-ins for hdiutil and installer)
+//   ada_checks <folder>
+#include "Manifest.h"
+#include "Reaper.h"
+#include "Runner.h"
+#include "Util.h"
+#include "AdaData.h"
+#include <cstdio>
+
+static int failures = 0;
+static void expect(bool ok, const char* what) {
+    std::printf("%s  %s\n", ok ? "ok  " : "FAIL", what);
+    if (!ok) failures++;
+}
+
+static const char* kAdminManifest = R"json({
+  "schema": 1, "revision": 12, "updated": "2026-12-03T10:00:00Z",
+  "message": { "show": true, "title": "New from Bernd: 2 updates are ready", "body": "New shortcuts.", "notes": "", "id": 12 },
+  "items": [
+    { "id": "ahh", "name": "Ahh!", "what": "Room simulation", "group": "Plug-ins", "kind": "plugin", "icon": "icons/ahh.png",
+      "manual": "", "visible": true, "preselect": true, "platforms": { "mac": true, "win": true },
+      "formats": { "vst3": true, "au": true, "clap": true }, "source": { "type": "github", "repo": "dmajorsound/Ahhh", "channel": "latest" },
+      "install": { "macType": "dmg", "winType": "exe", "winArgs": "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART", "admin": true, "detectMac": "", "detectWin": "" },
+      "files": [], "rev": 0 },
+    { "id": "spitfire-labs", "name": "Spitfire LABS", "what": "Free sample instruments", "group": "Apps and extensions", "kind": "app",
+      "icon": null, "manual": "", "visible": true, "preselect": true, "platforms": { "mac": true, "win": true }, "formats": {},
+      "source": { "type": "url", "detect": "auto", "version": "", "mac": "https://example.com/labs.dmg", "win": "https://example.com/labs.exe" },
+      "install": { "macType": "dmg", "winType": "exe", "winArgs": "/S ;rm x \"/D=C:\\\\Program Files\"", "admin": true, "detectMac": "Spitfire Audio", "detectWin": "Spitfire Audio" },
+      "files": [], "rev": 0 },
+    { "id": "bad id", "name": "x", "source": { "type": "url", "mac": "https://example.com/a.pkg" }, "install": { "macType": "pkg" } },
+    { "id": "web-page", "name": "A page", "group": "Apps and extensions", "kind": "app",
+      "source": { "type": "url", "detect": "manual", "version": "1.2.5", "mac": "javascript:alert(1)", "win": "" },
+      "install": { "macType": "pkg", "winType": "exe" } },
+    { "id": "film-keys", "name": "Film Sound shortcuts", "what": "Shortcuts, menus", "group": "REAPER setup", "kind": "config",
+      "visible": true, "preselect": true, "platforms": { "mac": true, "win": true }, "source": { "type": "files" },
+      "files": [ { "name": "FilmSound.ReaperKeyMap", "path": "files/keys/FilmSound.ReaperKeyMap", "size": 41200,
+                   "sha256": "7c249183dc9f7c249183dc9f7c249183dc9f7c249183dc9f7c249183dc9f7c24", "preset": "keymaps",
+                   "mac": "{REAPER}/KeyMaps", "win": "{REAPER}\\KeyMaps", "mode": "merge" },
+                 { "name": "evil", "path": "../../etc/passwd", "mac": "{REAPER}", "win": "{REAPER}", "mode": "replace" } ],
+      "rev": 12 }
+  ]
+})json";
+
+int main(int argc, char** argv) {
+    juce::ScopedJuceInitialiser_GUI gui;
+    const juce::File dir(argc > 1 ? juce::String(argv[1]) : juce::String("/tmp/ada-checks"));
+    dir.deleteRecursively(); dir.createDirectory();
+
+    // 1. manifests
+    ada::Manifest builtIn;
+    expect(ada::Catalog::parse(juce::String::fromUTF8(AdaData::manifest_builtin_json, AdaData::manifest_builtin_jsonSize), builtIn)
+           && builtIn.items.size() == 4, "built-in manifest: 4 items");
+    std::map<juce::String, ada::KnownTool> known;
+    ada::Catalog::parseKnown(juce::String::fromUTF8(AdaData::collector_tools_json, AdaData::collector_tools_jsonSize), known);
+    expect(known.count("ahhh") && known["ahhh"].pkg == "Install Ahh.pkg" && known["ahhh"].formats.size() == 3, "Collector's tools.json: Ahh!");
+
+    ada::Manifest m;
+    expect(ada::Catalog::parse(kAdminManifest, m), "admin manifest parses");
+    expect(m.revision == 12 && m.message.show && m.message.id == "12", "message and revision");
+    expect(m.items.size() == 4, "the item with a bad id is left out");
+    const ada::ItemDef* labs = nullptr; const ada::ItemDef* keys = nullptr; const ada::ItemDef* page = nullptr;
+    for (auto& it : m.items) { if (it.id == "spitfire-labs") labs = &it; if (it.id == "film-keys") keys = &it; if (it.id == "web-page") page = &it; }
+    expect(labs && labs->source == "url" && labs->detect == "auto" && labs->link == "https://example.com/labs.dmg", "a pasted link (macOS)");
+    expect(labs && labs->winArgs == "/S", "Windows switches: only /options survive");
+    expect(labs && labs->detectId == "Spitfire Audio", "detect hint");
+    expect(page && !page->here, "a link that isn't https is not offered");
+    expect(keys && keys->files.size() == 1 && keys->rev == 12 && keys->files[0].mode == "merge", "Bernd's files: the bad path is left out");
+
+    // 2. merging shortcuts
+    const juce::String student = "KEY 1 65 40001 0\nKEY 1 66 40002 0\nSCR 4 0 RS1 \"Custom: old\" old.lua\n";
+    const juce::String bernd = "KEY 1 65 40100 0\nKEY 1 67 40101 0\nSCR 4 0 RS1 \"Custom: new\" new.lua\n";
+    juce::StringArray written;
+    juce::String out = ada::mergeKeymap(student, bernd, true, {}, written);
+    expect(out.contains("KEY 1 65 40001 0") && !out.contains("KEY 1 65 40100 0"), "keep own: the student's key A stays");
+    expect(out.contains("KEY 1 67 40101 0") && out.contains("KEY 1 66 40002 0"), "new keys are added, other keys stay");
+    expect(out.contains("new.lua") && !out.contains("old.lua"), "scripts with the same id are replaced");
+    out = ada::mergeKeymap(student, bernd, false, {}, written);
+    expect(out.contains("KEY 1 65 40100 0") && !out.contains("KEY 1 65 40001 0"), "without keep own: Bernd's key A wins");
+    // the next update: Bernd changed key C and dropped the script; ADA's old lines are not "the student's own"
+    juce::StringArray written2;
+    const juce::String bernd2 = "KEY 1 67 40999 0\n";
+    const juce::String out2 = ada::mergeKeymap(out, bernd2, true, written, written2);
+    expect(out2.contains("KEY 1 67 40999 0") && !out2.contains("KEY 1 67 40101 0"), "ADA's old key is updated, even with keep own");
+    expect(!out2.contains("new.lua") && !out2.contains("KEY 1 65 40100 0"), "what Bernd removed is taken out");
+    expect(out2.contains("KEY 1 66 40002 0"), "the student's other keys stay");
+
+    // 3. targets
+    expect(ada::resolveTarget("{REAPER}/KeyMaps") == ada::reaperFolder().getChildFile("KeyMaps"), "{REAPER}/KeyMaps");
+    expect(ada::resolveTarget("{REAPER}\\Scripts\\ADA") == ada::reaperFolder().getChildFile("Scripts/ADA"), "{REAPER}\\Scripts\\ADA");
+    expect(ada::resolveTarget("/etc") == juce::File(), "outside the home folder: not allowed");
+    expect(ada::resolveTarget("{REAPER}/../../x") == juce::File(), "..: not allowed");
+
+    // 4. the macOS install script: a known tool, a pkg link, a dmg link, a zip link
+    std::vector<ada::PlanItem> items;
+    {
+        ada::PlanItem p; p.item = m.items[0]; p.known = known["ahhh"]; p.isKnown = true;
+        for (auto& [f, c] : p.known.formats) { p.choices.add(c); if (f != "clap") p.on.add(c); }
+        items.push_back(p);
+    }
+    for (auto* type : { "pkg", "dmg", "zip" }) {
+        ada::PlanItem p; p.item = *labs; p.item.id = juce::String("link-") + type; p.item.installType = type;
+        items.push_back(p);
+    }
+    std::vector<ada::PlanItem*> ptrs;
+    for (auto& it : items) ptrs.push_back(&it);
+    const auto sh = ada::macInstallScript(ptrs, dir, dir.getChildFile("status.txt"), dir.getChildFile("log.txt"));
+    dir.getChildFile("install.sh").replaceWithText(sh, false, false, "\n");
+    expect(sh.contains("'Install Ahh.pkg'") && sh.contains("-applyChoiceChangesXML"), "script: Ahh! with its choices");
+    expect(sh.contains("link-zip.zip") && sh.contains("install_from"), "script: zip and dmg links");
+    expect(ada::downloadName(items[1]) == "link-pkg.pkg", "download name");
+
+    std::printf("%s\n", failures == 0 ? "all checks passed" : "SOME CHECKS FAILED");
+    return failures == 0 ? 0 : 1;
+}

@@ -1,0 +1,230 @@
+// See Installed.h.
+#include "Installed.h"
+#include "Reaper.h"
+#include "Util.h"
+
+#if JUCE_WINDOWS
+ #ifndef NOMINMAX
+  #define NOMINMAX
+ #endif
+ #include <windows.h>
+#endif
+
+namespace ada {
+
+// ---- ADA's own record -----------------------------------------------------------------------------------------------
+
+Record readRecord(const juce::String& id) {
+    Record r;
+    const juce::var v = juce::JSON::parse(settings().getValue("rec." + id));
+    if (!v.isObject()) return r;
+    r.exists = true;
+    r.version = v["version"].toString();
+    r.stamp = v["stamp"].toString();
+    r.rev = (int)v["rev"];
+    if (auto* a = v["files"].getArray()) for (auto& x : *a) r.files.add(x.toString());
+    if (auto* a = v["kb"].getArray()) for (auto& x : *a) r.kbLines.add(x.toString());
+    return r;
+}
+
+void writeRecord(const juce::String& id, const Record& r) {
+    auto* o = new juce::DynamicObject();
+    o->setProperty("version", r.version);
+    o->setProperty("stamp", r.stamp);
+    o->setProperty("rev", r.rev);
+    juce::Array<juce::var> f, k;
+    for (auto& x : r.files) f.add(x);
+    for (auto& x : r.kbLines) k.add(x);
+    o->setProperty("files", f);
+    o->setProperty("kb", k);
+    o->setProperty("when", juce::Time::getCurrentTime().toISO8601(true));
+    settings().setValue("rec." + id, juce::JSON::toString(juce::var(o), true));
+    settings().saveIfNeeded();
+}
+
+void removeRecord(const juce::String& id) { settings().removeValue("rec." + id); settings().saveIfNeeded(); }
+
+// ---- plug-in folders --------------------------------------------------------------------------------------------------
+
+juce::String pluginExtension(const juce::String& format) {
+    if (format == "vst3") return ".vst3";
+    if (format == "au") return ".component";
+    if (format == "clap") return ".clap";
+    return {};
+}
+
+std::map<juce::String, juce::File> pluginFolders(bool userLevel) {
+    std::map<juce::String, juce::File> m;
+#if JUCE_WINDOWS
+    juce::ignoreUnused(userLevel);
+    const juce::File common = juce::File::getSpecialLocation(juce::File::globalApplicationsDirectory).getSiblingFile("Common Files");
+    juce::File cf = juce::File(juce::SystemStats::getEnvironmentVariable("CommonProgramFiles", common.getFullPathName()));
+    m["vst3"] = cf.getChildFile("VST3");
+    m["clap"] = cf.getChildFile("CLAP");
+#else
+    const juce::File base = userLevel ? juce::File::getSpecialLocation(juce::File::userHomeDirectory).getChildFile("Library/Audio/Plug-Ins")
+                                      : juce::File("/Library/Audio/Plug-Ins");
+    m["vst3"] = base.getChildFile("VST3");
+    m["au"] = base.getChildFile("Components");
+    m["clap"] = base.getChildFile("CLAP");
+#endif
+    return m;
+}
+
+// ---- macOS: package receipts and apps ------------------------------------------------------------------------------
+
+#if JUCE_MAC
+// "version: 1.4.0" from pkgutil --pkg-info <id>; "" when the package isn't known
+static juce::String receiptVersion(const juce::String& id, bool* known = nullptr) {
+    if (known) *known = false;
+    juce::ChildProcess p;
+    if (!p.start(juce::StringArray { "/usr/sbin/pkgutil", "--pkg-info", id }, juce::ChildProcess::wantStdOut)) return {};
+    const juce::String out = p.readAllProcessOutput();
+    p.waitForProcessToFinish(5000);
+    for (auto& line : juce::StringArray::fromLines(out)) {
+        if (line.startsWith("package-id:") && known) *known = true;
+        if (line.startsWith("version:")) return line.fromFirstOccurrenceOf(":", false, false).trim();
+    }
+    return {};
+}
+
+// an app in /Applications or ~/Applications and its version (CFBundleShortVersionString)
+static bool appVersion(juce::String name, juce::String& version) {
+    if (!name.endsWithIgnoreCase(".app")) name << ".app";
+    for (auto base : { juce::File("/Applications"), juce::File::getSpecialLocation(juce::File::userHomeDirectory).getChildFile("Applications") }) {
+        const juce::File app = base.getChildFile(name);
+        if (!app.isDirectory()) continue;
+        const juce::File plist = app.getChildFile("Contents/Info.plist");
+        if (auto x = juce::XmlDocument::parse(plist)) {
+            if (auto* dict = x->getChildByName("dict"))
+                for (auto* e = dict->getFirstChildElement(); e != nullptr; e = e->getNextElement())
+                    if (e->hasTagName("key") && e->getAllSubText() == "CFBundleShortVersionString")
+                        if (auto* val = e->getNextElement()) version = val->getAllSubText().trim();
+        }
+        return true;
+    }
+    return false;
+}
+#endif
+
+// ---- Windows: the Apps list -------------------------------------------------------------------------------------------
+
+#if JUCE_WINDOWS
+// DisplayVersion of an Inno Setup uninstall entry
+static juce::String innoVersion(const juce::String& appid, bool admin) {
+    const juce::String key = "\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\" + appid + "_is1\\DisplayVersion";
+    juce::String v = juce::WindowsRegistry::getValue((admin ? "HKEY_LOCAL_MACHINE" : "HKEY_CURRENT_USER") + key, {}, juce::WindowsRegistry::WoW64_64bit);
+    if (v.isEmpty()) v = juce::WindowsRegistry::getValue((admin ? "HKEY_CURRENT_USER" : "HKEY_LOCAL_MACHINE") + key, {}, juce::WindowsRegistry::WoW64_64bit);
+    return v;
+}
+
+// the entry in "Apps" whose name starts with the given text: its version ("" when there is none)
+static bool appsListEntry(const juce::String& name, juce::String& version) {
+    const HKEY roots[] = { HKEY_LOCAL_MACHINE, HKEY_LOCAL_MACHINE, HKEY_CURRENT_USER };
+    const REGSAM views[] = { KEY_WOW64_64KEY, KEY_WOW64_32KEY, 0 };
+    for (int i = 0; i < 3; i++) {
+        HKEY key;
+        if (RegOpenKeyExW(roots[i], L"Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall", 0, KEY_READ | views[i], &key) != ERROR_SUCCESS) continue;
+        wchar_t sub[256];
+        for (DWORD n = 0;; n++) {
+            DWORD len = 256;
+            if (RegEnumKeyExW(key, n, sub, &len, nullptr, nullptr, nullptr, nullptr) != ERROR_SUCCESS) break;
+            HKEY k2;
+            if (RegOpenKeyExW(key, sub, 0, KEY_READ | views[i], &k2) != ERROR_SUCCESS) continue;
+            wchar_t buf[512]; DWORD sz = sizeof(buf), type = 0;
+            juce::String display;
+            if (RegQueryValueExW(k2, L"DisplayName", nullptr, &type, (LPBYTE)buf, &sz) == ERROR_SUCCESS && type == REG_SZ)
+                display = juce::String(buf, (size_t)(sz / sizeof(wchar_t))).trimCharactersAtEnd(juce::String::charToString(0));
+            if (display.startsWithIgnoreCase(name)) {
+                sz = sizeof(buf);
+                if (RegQueryValueExW(k2, L"DisplayVersion", nullptr, &type, (LPBYTE)buf, &sz) == ERROR_SUCCESS && type == REG_SZ)
+                    version = juce::String(buf, (size_t)(sz / sizeof(wchar_t))).trimCharactersAtEnd(juce::String::charToString(0)).trim();
+                RegCloseKey(k2);
+                RegCloseKey(key);
+                return true;
+            }
+            RegCloseKey(k2);
+        }
+        RegCloseKey(key);
+    }
+    return false;
+}
+#endif
+
+// ---- the dmajorsound tools: exactly like Collector -------------------------------------------------------------
+
+static InstalledInfo detectKnown(const KnownTool& o) {
+    InstalledInfo r;
+    if (o.plugin) {
+        for (bool user : { false, true })
+            for (auto& [fmt, dir] : pluginFolders(user))
+                if (o.formats.count(fmt) && dir.getChildFile(o.bundle + pluginExtension(fmt)).exists())
+                    r.formats.addIfNotAlreadyThere(fmt);
+        r.present = !r.formats.isEmpty();
+    } else if (o.file.isNotEmpty()) {
+        r.present = expandPath(o.file).exists();
+    }
+    if (!r.present) return r;
+#if JUCE_MAC
+    if (o.plugin) {
+        for (auto& f : r.formats) {
+            const juce::String v = receiptVersion(o.receipt + "." + f);
+            if (v.isNotEmpty() && (r.version.isEmpty() || newer(v, r.version))) r.version = v;
+        }
+    } else r.version = receiptVersion(o.receipt);
+#elif JUCE_WINDOWS
+    r.version = innoVersion(o.appid, o.admin);
+#endif
+    return r;
+}
+
+InstalledInfo detectInstalled(const ItemDef& it, const KnownTool* known) {
+    InstalledInfo r;
+    r.record = readRecord(it.id);
+    if (known != nullptr) {
+        r = detectKnown(*known);
+        r.record = readRecord(it.id);
+        return r;
+    }
+    if (it.isFiles()) {
+        // Bernd's files: there when ADA copied them and they are still in place
+        bool all = r.record.exists && !r.record.files.isEmpty();
+        for (auto& f : r.record.files) all = all && juce::File(f).exists();
+        r.present = all;
+        r.version = all ? "r" + juce::String(r.record.rev) : juce::String();
+        return r;
+    }
+    if (it.installType == "dylib" || it.installType == "dll") {
+        // a REAPER extension: the file in UserPlugins
+        bool all = r.record.exists && !r.record.files.isEmpty();
+        for (auto& f : r.record.files) all = all && juce::File(f).exists();
+        r.present = all;
+        r.version = all ? r.record.version : juce::String();
+        if (all || it.detectId.isEmpty()) return r;
+    }
+    if (it.detectId.isNotEmpty()) {
+        juce::String v;
+        bool found = false;
+#if JUCE_MAC
+        const bool looksLikeId = it.detectId.containsChar('.') && !it.detectId.endsWithIgnoreCase(".app") && !it.detectId.containsChar(' ');
+        if (looksLikeId) { v = receiptVersion(it.detectId, &found); }
+        if (!found) found = appVersion(it.detectId, v);
+#elif JUCE_WINDOWS
+        found = appsListEntry(it.detectId, v);
+#endif
+        if (found) {
+            r.present = true;
+            r.version = v.isNotEmpty() ? v : (r.record.exists ? r.record.version : juce::String());
+            return r;
+        }
+        // the hint is the computer's own answer: not found means not installed (even if ADA installed it once)
+        r.present = false;
+        return r;
+    }
+    // nothing to look at but ADA's own record
+    r.present = r.record.exists;
+    r.version = r.record.version;
+    return r;
+}
+
+} // namespace ada

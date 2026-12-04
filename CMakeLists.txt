@@ -1,0 +1,77 @@
+cmake_minimum_required(VERSION 3.22)
+# ADA - Audiotools Deployment Assistant (HTL Spengergasse). Installs and updates the students' audio toolkit: plug-ins
+# and apps from the vendors' websites and GitHub, and Bernd's REAPER files. One small app for macOS and Windows.
+# macOS: Universal (Apple Silicon + Intel). Must be set before project().
+set(CMAKE_OSX_DEPLOYMENT_TARGET "10.15" CACHE STRING "")
+set(CMAKE_OSX_ARCHITECTURES "arm64;x86_64" CACHE STRING "")
+# Windows: the C++ runtime built into ADA.exe, so it runs on a PC without the Visual C++ Redistributable
+set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+project(ADA VERSION 1.0.0 LANGUAGES C CXX)
+
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+
+# JUCE: -DJUCE_DIR=/path/to/JUCE (default: ../juce next to this folder). The same JUCE as Collector and Ahh!.
+set(JUCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../juce" CACHE PATH "JUCE source folder")
+add_subdirectory(${JUCE_DIR} juce EXCLUDE_FROM_ALL)
+
+# ADA's version, shown in the footer and compared with the newest ADA release on GitHub
+set(ADA_VERSION_SHOWN "1.0" CACHE STRING "version as shown in the footer")
+
+juce_add_gui_app(ADA
+  PRODUCT_NAME "ADA"
+  COMPANY_NAME "HTL Spengergasse"
+  COMPANY_WEBSITE "https://www.spengergasse.at"
+  BUNDLE_ID "at.spengergasse.ada"
+  VERSION ${PROJECT_VERSION}
+  ICON_BIG "${CMAKE_CURRENT_SOURCE_DIR}/resources/Ada_icon_1024.png"
+  HARDENED_RUNTIME_ENABLED FALSE)
+
+# Built in: fonts (SIL Open Font License, see resources/fonts/*-OFL.txt), the ADA icon, the school's logo, the icons of the
+# dmajorsound tools, Collector's tools.json (how their installers are driven) and a list for the moment GitHub can't be reached.
+juce_add_binary_data(AdaData NAMESPACE AdaData HEADER_NAME AdaData.h
+  SOURCES
+    resources/fonts/Mulish-Regular.ttf resources/fonts/Mulish-SemiBold.ttf resources/fonts/Mulish-Bold.ttf
+    resources/fonts/RedHatMono-Medium.ttf
+    resources/Ada_icon.svg resources/HTL_Spengergasse_logo.png
+    resources/icons/ahh.png resources/icons/alfred.png resources/icons/binocular.png resources/icons/olaaf.png
+    resources/collector_tools.json resources/manifest_builtin.json)
+
+set(ADA_SOURCES src/Main.cpp src/MainComponent.cpp src/Look.cpp src/Manifest.cpp src/Net.cpp src/Installed.cpp
+                src/Reaper.cpp src/Runner.cpp src/SelfUpdate.cpp src/Util.cpp)
+set(ADA_DEFS ADA_VERSION_SHOWN="${ADA_VERSION_SHOWN}" ADA_VERSION_FULL="${PROJECT_VERSION}"
+             JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_APPLICATION_NAME_STRING="ADA"
+             JUCE_APPLICATION_VERSION_STRING="${PROJECT_VERSION}" JUCE_DISPLAY_SPLASH_SCREEN=0)
+target_sources(ADA PRIVATE ${ADA_SOURCES})
+target_include_directories(ADA PRIVATE src)
+target_compile_definitions(ADA PRIVATE ${ADA_DEFS})
+target_link_libraries(ADA PRIVATE AdaData juce::juce_gui_extra juce::juce_cryptography PUBLIC juce::juce_recommended_config_flags
+                      juce::juce_recommended_warning_flags)
+if(WIN32)
+  target_link_libraries(ADA PRIVATE shell32 advapi32)
+endif()
+
+# The build's self-test: downloads a file that is already released, with exactly ADA's download code.
+juce_add_console_app(ada_download_test PRODUCT_NAME "ada_download_test")
+target_sources(ada_download_test PRIVATE tests/download_test.cpp src/Net.cpp src/Util.cpp)
+target_include_directories(ada_download_test PRIVATE src)
+target_compile_definitions(ada_download_test PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 ADA_VERSION_FULL="0.0.0")
+target_link_libraries(ada_download_test PRIVATE juce::juce_core juce::juce_data_structures PUBLIC juce::juce_recommended_config_flags)
+
+# Linux only (not shipped): pictures of the window, and the checks of the manifest, the shortcut merge and the Mac script.
+if(UNIX AND NOT APPLE)
+  set(ADA_LINUX_DEFS ${ADA_DEFS} JUCE_USE_XRANDR=0 JUCE_USE_XINERAMA=0 JUCE_USE_XCURSOR=0 JUCE_USE_XINPUT=0)
+  juce_add_console_app(ada_snapshot PRODUCT_NAME "ada_snapshot")
+  target_sources(ada_snapshot PRIVATE tests/snapshot.cpp src/MainComponent.cpp src/Look.cpp src/Manifest.cpp src/Net.cpp
+                 src/Installed.cpp src/Reaper.cpp src/Runner.cpp src/SelfUpdate.cpp src/Util.cpp)
+  target_include_directories(ada_snapshot PRIVATE src)
+  target_compile_definitions(ada_snapshot PRIVATE ${ADA_LINUX_DEFS})
+  target_link_libraries(ada_snapshot PRIVATE AdaData juce::juce_gui_extra juce::juce_cryptography PUBLIC juce::juce_recommended_config_flags)
+
+  juce_add_console_app(ada_checks PRODUCT_NAME "ada_checks")
+  target_sources(ada_checks PRIVATE tests/checks.cpp src/Manifest.cpp src/Net.cpp src/Installed.cpp src/Reaper.cpp
+                 src/Runner.cpp src/Util.cpp)
+  target_include_directories(ada_checks PRIVATE src)
+  target_compile_definitions(ada_checks PRIVATE ${ADA_LINUX_DEFS})
+  target_link_libraries(ada_checks PRIVATE AdaData juce::juce_gui_basics juce::juce_cryptography PUBLIC juce::juce_recommended_config_flags)
+endif()
