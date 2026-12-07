@@ -1,0 +1,153 @@
+{
+  "schema": 1,
+  "revision": 1,
+  "updated": "2026-12-07T18:29:16.232Z",
+  "message": {
+    "show": false,
+    "title": "",
+    "body": "",
+    "notes": ""
+  },
+  "items": [
+    {
+      "id": "ahh",
+      "name": "Ahh!",
+      "what": "Room simulation · stereo, 5.1, Dolby Atmos",
+      "group": "Plug-ins",
+      "kind": "plugin",
+      "icon": "icons/ahh.png",
+      "manual": "",
+      "visible": true,
+      "preselect": true,
+      "platforms": {
+        "mac": true,
+        "win": true
+      },
+      "formats": {
+        "vst3": true,
+        "au": true,
+        "clap": true
+      },
+      "source": {
+        "type": "github",
+        "repo": "dmajorsound/Ahhh",
+        "channel": "latest"
+      },
+      "install": {
+        "macType": "pkg",
+        "winType": "exe",
+        "winArgs": "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART",
+        "admin": true,
+        "detectMac": "",
+        "detectWin": ""
+      },
+      "files": [],
+      "rev": 0
+    },
+    {
+      "id": "alfred",
+      "name": "Alfred",
+      "what": "Denoiser",
+      "group": "Plug-ins",
+      "kind": "plugin",
+      "icon": "icons/alfred.png",
+      "manual": "",
+      "visible": true,
+      "preselect": true,
+      "platforms": {
+        "mac": true,
+        "win": true
+      },
+      "formats": {
+        "vst3": true,
+        "au": true,
+        "clap": true
+      },
+      "source": {
+        "type": "github",
+        "repo": "dmajorsound/Alfred-Denoiser",
+        "channel": "latest"
+      },
+      "install": {
+        "macType": "pkg",
+        "winType": "exe",
+        "winArgs": "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART",
+        "admin": true,
+        "detectMac": "",
+        "detectWin": ""
+      },
+      "files": [],
+      "rev": 0
+    },
+    {
+      "id": "binocular",
+      "name": "Binocular",
+      "what": "Correlation & loudness",
+      "group": "Plug-ins",
+      "kind": "plugin",
+      "icon": "icons/binocular.png",
+      "manual": "",
+      "visible": true,
+      "preselect": true,
+      "platforms": {
+        "mac": true,
+        "win": true
+      },
+      "formats": {
+        "vst3": true,
+        "au": true,
+        "clap": true
+      },
+      "source": {
+        "type": "github",
+        "repo": "dmajorsound/Binocular",
+        "channel": "latest"
+      },
+      "install": {
+        "macType": "pkg",
+        "winType": "exe",
+        "winArgs": "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART",
+        "admin": true,
+        "detectMac": "",
+        "detectWin": ""
+      },
+      "files": [],
+      "rev": 0
+    },
+    {
+      "id": "olaaf",
+      "name": "OLAAF",
+      "what": "AAF import for REAPER",
+      "group": "Apps and extensions",
+      "kind": "extension",
+      "icon": "icons/olaaf.png",
+      "manual": "",
+      "visible": true,
+      "preselect": true,
+      "platforms": {
+        "mac": true,
+        "win": true
+      },
+      "formats": {
+        "vst3": true,
+        "au": true,
+        "clap": true
+      },
+      "source": {
+        "type": "github",
+        "repo": "dmajorsound/OLAAF",
+        "channel": "latest"
+      },
+      "install": {
+        "macType": "pkg",
+        "winType": "exe",
+        "winArgs": "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART",
+        "admin": true,
+        "detectMac": "",
+        "detectWin": ""
+      },
+      "files": [],
+      "rev": 0
+    }
+  ]
+}
