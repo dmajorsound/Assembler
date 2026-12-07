@@ -39,6 +39,7 @@ int main(int argc, char** argv) {
     it.push_back(mk("sws", "SWS Extension", "Extra actions for REAPER", "REAPER", "extension", "sws", "url"));
     it.push_back(mk("reaperconfig", "REAPER config", "Course settings", "REAPER", "config", "reaperblue", "files"));
     it.push_back(mk("reaperkeys", "REAPER shortcuts", "Film Sound keys and menus", "REAPER", "config", "reaperblue", "files"));
+    { FileDef fd; fd.name = "FilmSound.ReaperKeyMap"; fd.mode = "merge"; fd.target = "{REAPER}/KeyMaps"; it[3].files.push_back(fd); }
     it.push_back(mk("soundly", "Soundly", "Sound library \xc2\xb7 free account", "Soundly", "app", "soundly", "url"));
     it.push_back(mk("placeit", "Place it", "Soundly plug-in \xc2\xb7 free", "Soundly", "plugin", "soundlyplugins", "url"));
     it.push_back(mk("shapeit", "Shape it", "Soundly plug-in \xc2\xb7 free", "Soundly", "plugin", "soundlyplugins", "url"));

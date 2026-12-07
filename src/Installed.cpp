@@ -216,6 +216,17 @@ InstalledInfo detectInstalled(const ItemDef& it, const KnownTool* known) {
         r.version = all ? r.record.version : juce::String();
         if (all || it.detectId.isEmpty()) return r;
     }
+    if (it.detectId.startsWithIgnoreCase("extension ")) {
+        // a REAPER extension that someone else's installer put into UserPlugins (like SWS): a file that starts with the given name
+        const juce::String prefix = it.detectId.fromFirstOccurrenceOf("extension ", false, true).trim();
+        bool found = false;
+        if (prefix.isNotEmpty())
+            for (auto& f : reaperFolder().getChildFile("UserPlugins").findChildFiles(juce::File::findFiles, false, prefix + "*"))
+                if (f.hasFileExtension("dylib;dll")) found = true;
+        r.present = found;
+        r.version = found ? (r.record.exists ? r.record.version : juce::String()) : juce::String();
+        return r;
+    }
     if (it.detectId.startsWithIgnoreCase("plugin ")) {
         const bool found = pluginByName(it.detectId.fromFirstOccurrenceOf("plugin ", false, true), r.formats);
         r.present = found;

@@ -39,7 +39,7 @@ public:
 
 private:
     enum Kind { none, card, qicon, refresh, searchClear, scopeBtn, chip, extra, goBtn, backBtn, stepBtn, openGuide, showConfig, showFiles,
-                updNote, site, barGo, barLater, barNotes };
+                updNote, site, barGo, barLater, barNotes, updKeys };
     struct Hit { juce::Rectangle<int> r; Kind kind; int index; int region; };   // region: 0 fixed, 1 cards (scroll), 2 side list (scroll)
 
     void timerCallback() override;
@@ -77,6 +77,8 @@ private:
     juce::int64 pickedBytes() const;
     juce::StringArray formatsHere() const;
     bool anyFiles() const;
+    std::vector<int> shortcutItems() const;      // Bernd's shortcut items (files that are merged into reaper-kb.ini)
+    std::set<juce::String> forced;               // picked even when up to date (the "Update shortcuts" button)
     bool anyChips() const;
     juce::String beforeText(const ItemDef& it) const;
     juce::String removeText(const ItemDef& it) const;

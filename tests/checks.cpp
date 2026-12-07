@@ -56,7 +56,7 @@ int main(int argc, char** argv) {
     // 1. manifests
     ada::Manifest builtIn;
     expect(ada::Catalog::parse(juce::String::fromUTF8(AdaData::manifest_builtin_json, AdaData::manifest_builtin_jsonSize), builtIn)
-           && builtIn.items.size() == 9, "built-in manifest: 9 items");
+           && builtIn.items.size() == 11, "built-in manifest: 11 items");
     std::map<juce::String, ada::KnownTool> known;
     ada::Catalog::parseKnown(juce::String::fromUTF8(AdaData::collector_tools_json, AdaData::collector_tools_jsonSize), known);
     expect(known.count("ahhh") && known["ahhh"].pkg == "Install Ahh.pkg" && known["ahhh"].formats.size() == 3, "Collector's tools.json: Ahh!");

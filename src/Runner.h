@@ -61,6 +61,9 @@ private:
     bool fetchItem(PlanItem& it, const juce::File& dir);
     void installFiles(PlanItem& it, const juce::File& dir);
     void installExtension(PlanItem& it, const juce::File& dir);
+#if JUCE_MAC
+    void installSwsMac(PlanItem& it, const juce::File& dir);
+#endif
     void readStatusFile(const juce::File& f, const std::vector<PlanItem*>& items);
     void installAll(const std::vector<PlanItem*>& items, const juce::File& dir);
     void uninstallItem(PlanItem& it);

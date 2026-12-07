@@ -12,9 +12,75 @@
   },
   "items": [
     {
+      "id": "reaper",
+      "name": "REAPER",
+      "what": "The DAW · newest version from reaper.fm",
+      "group": "REAPER",
+      "kind": "app",
+      "icon": "icons/reaper.png",
+      "manual": "https://www.reaper.fm/userguide.php",
+      "visible": true,
+      "preselect": true,
+      "platforms": {
+        "mac": true,
+        "win": true
+      },
+      "formats": {
+        "vst3": false,
+        "au": false,
+        "clap": false
+      },
+      "source": {
+        "type": "reaper"
+      },
+      "install": {
+        "macType": "dmg",
+        "winType": "exe",
+        "winArgs": "/S",
+        "admin": true,
+        "detectMac": "REAPER",
+        "detectWin": "REAPER"
+      },
+      "files": [],
+      "rev": 0
+    },
+    {
+      "id": "sws",
+      "name": "SWS Extension",
+      "what": "REAPER extension · newest stable version",
+      "group": "REAPER",
+      "kind": "extension",
+      "icon": "icons/sws.png",
+      "manual": "https://www.sws-extension.org/",
+      "visible": true,
+      "preselect": true,
+      "platforms": {
+        "mac": true,
+        "win": true
+      },
+      "formats": {
+        "vst3": false,
+        "au": false,
+        "clap": false
+      },
+      "source": {
+        "type": "sws"
+      },
+      "install": {
+        "macType": "dmg",
+        "winType": "exe",
+        "winArgs": "/S",
+        "admin": false,
+        "detectMac": "extension reaper_sws",
+        "detectWin": "extension reaper_sws"
+      },
+      "files": [],
+      "rev": 0
+    },
+    {
       "id": "soundly",
       "name": "Soundly",
-      "what": "Sound library \u00b7 free account",
+      "what": "Sound library · free account",
       "group": "Soundly",
       "kind": "app",
       "icon": "icons/soundly.png",
@@ -51,7 +117,7 @@
     {
       "id": "soundly-place-it",
       "name": "Place it",
-      "what": "Soundly plug-in \u00b7 free",
+      "what": "Soundly plug-in · free",
       "group": "Soundly",
       "kind": "plugin",
       "icon": "icons/soundlyplugins.png",
@@ -88,7 +154,7 @@
     {
       "id": "soundly-shape-it",
       "name": "Shape it",
-      "what": "Soundly plug-in \u00b7 free",
+      "what": "Soundly plug-in · free",
       "group": "Soundly",
       "kind": "plugin",
       "icon": "icons/soundlyplugins.png",
@@ -125,7 +191,7 @@
     {
       "id": "kilohearts",
       "name": "Kilohearts",
-      "what": "Free plug-ins \u00b7 needs account",
+      "what": "Free plug-ins · needs account",
       "group": "Plug-ins",
       "kind": "app",
       "icon": "icons/kilohearts.png",
@@ -162,7 +228,7 @@
     {
       "id": "tdrnova",
       "name": "TDR Nova",
-      "what": "Dynamic EQ \u00b7 free \u00b7 Tokyo Dawn Labs",
+      "what": "Dynamic EQ · free · Tokyo Dawn Labs",
       "group": "Plug-ins",
       "kind": "plugin",
       "icon": "icons/tdrnova.png",
@@ -199,7 +265,7 @@
     {
       "id": "ahh",
       "name": "Ahh!",
-      "what": "Room simulation \u00b7 stereo, 5.1, Dolby Atmos",
+      "what": "Room simulation · stereo, 5.1, Dolby Atmos",
       "group": "Plug-ins",
       "kind": "plugin",
       "icon": "icons/ahh.png",
