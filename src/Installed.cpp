@@ -237,6 +237,13 @@ InstalledInfo detectInstalled(const ItemDef& it, const KnownTool* known) {
             r.version = v.isNotEmpty() ? v : (r.record.exists ? r.record.version : juce::String());
             return r;
         }
+        // the Kilohearts Installer may be deleted after use: its plug-in folder then shows that Kilohearts is installed
+        if (it.id == "kilohearts") {
+            for (bool user : { false, true })
+                for (auto& [fmt, dir] : pluginFolders(user))
+                    if (dir.getChildFile("Kilohearts").isDirectory()) found = true;
+            if (found) { r.present = true; r.version = r.record.exists ? r.record.version : juce::String(); return r; }
+        }
         // the hint is the computer's own answer: not found means not installed (even if Assembler installed it once)
         r.present = false;
         return r;
