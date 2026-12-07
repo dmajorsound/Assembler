@@ -132,6 +132,9 @@ void Runner::run() {
         if (stopRequested.load()) { set(it->item.id, ItemStatus::cancelled); continue; }
         if (it->item.isFiles()) installFiles(*it, dir);
         else if (!it->isKnown && (it->item.installType == "dylib" || it->item.installType == "dll")) installExtension(*it, dir);
+#if JUCE_MAC
+        else if (it->item.source == "sws") installSwsMac(*it, dir);
+#endif
         else installers.push_back(it);
     }
 
@@ -411,6 +414,42 @@ void Runner::installExtension(PlanItem& it, const juce::File& dir) {
     writeRecord(id, r);
     set(id, ItemStatus::done, 1.0, "Restart REAPER to load it");
 }
+
+#if JUCE_MAC
+// SWS comes as a disk image with the extension inside (and a few helper files): mounted, copied for this user, unmounted
+void Runner::installSwsMac(PlanItem& it, const juce::File& dir) {
+    const juce::String id = it.item.id;
+    set(id, ItemStatus::installing, 0.5);
+    const juce::File dmg = dir.getChildFile(downloadName(it));
+    const juce::File mount = dir.getChildFile("sws-mount");
+    mount.createDirectory();
+    juce::ChildProcess pr;
+    const juce::String cmd = "/usr/bin/yes | /usr/bin/hdiutil attach -nobrowse -noautoopen -noverify -quiet -mountpoint "
+                             + shellQuote(mount.getFullPathName()) + " " + shellQuote(dmg.getFullPathName());
+    bool ok = pr.start(juce::StringArray { "/bin/sh", "-c", cmd }, juce::ChildProcess::wantStdOut | juce::ChildProcess::wantStdErr);
+    if (ok) { pr.readAllProcessOutput(); pr.waitForProcessToFinish(60000); ok = pr.getExitCode() == 0; }
+    if (!ok) { set(id, ItemStatus::failed, 1.0, "The SWS disk image can't be opened."); return; }
+    const juce::File folder = reaperFolder().getChildFile("UserPlugins");
+    juce::StringArray copied;
+    bool failed = !folder.createDirectory();
+    for (auto& f : mount.findChildFiles(juce::File::findFiles, true, "reaper_sws*.dylib;sws_python*.py"))
+        if (!failed) {
+            const juce::File dst = folder.getChildFile(f.getFileName());
+            if (f.copyFileTo(dst)) copied.add(dst.getFullPathName()); else failed = true;
+        }
+    juce::ChildProcess det;
+    if (det.start(juce::StringArray { "/usr/bin/hdiutil", "detach", "-quiet", mount.getFullPathName() })) det.waitForProcessToFinish(15000);
+    if (failed || copied.isEmpty()) {
+        set(id, ItemStatus::failed, 1.0, copied.isEmpty() && !failed ? "No SWS extension found in the download." : "Can't be copied into REAPER's UserPlugins folder. Quit REAPER and try again.");
+        return;
+    }
+    for (auto& c : copied) logLine(id + ": -> " + c);
+    Record r = readRecord(id);
+    r.files = copied;
+    writeRecord(id, r);
+    set(id, ItemStatus::done, 1.0, "Restart REAPER to load it");
+}
+#endif
 
 void Runner::remember(const PlanItem& it) {
     Record r = readRecord(it.item.id);

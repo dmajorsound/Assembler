@@ -103,6 +103,8 @@ bool Catalog::parse(const juce::String& json, Manifest& m) {
                 d.stableOnly = str(src, "channel") == "stable";
                 if (!plain(d.repo, 100, "/._-") || d.repo.indexOfChar('/') <= 0 || d.repo.contains("..")) continue;
                 if (!knownType(d.installType)) continue;
+            } else if (d.source == "reaper" || d.source == "sws") {
+                if (!knownType(d.installType)) continue;       // (the page that tells the newest version is Assembler's own business)
             } else if (d.source == "files") {
                 d.rev = (int)t["rev"];
                 if (auto* fs = t["files"].getArray())
@@ -215,6 +217,20 @@ static juce::Image builtInIcon(const ItemDef& d) {
     return {};
 }
 
+// REAPER and SWS are always in the list, even when the published list doesn't have them
+static void addFixedItems(Manifest& m) {
+    Manifest b;
+    if (!Catalog::parse(juce::String::fromUTF8(AdaData::manifest_builtin_json, AdaData::manifest_builtin_jsonSize), b)) return;
+    std::vector<ItemDef> add;
+    for (auto& d : b.items) {
+        if (d.id != "reaper" && d.id != "sws") continue;
+        bool have = false;
+        for (auto& x : m.items) have = have || x.id == d.id;
+        if (!have) add.push_back(d);
+    }
+    m.items.insert(m.items.begin(), add.begin(), add.end());
+}
+
 static juce::File manifestCache() { return cacheFolder().getChildFile("manifest.json"); }
 
 static void linkKnown(Manifest& m, const std::map<juce::String, KnownTool>& known) {
@@ -233,6 +249,7 @@ Catalog::Catalog() : juce::Thread("Assembler catalog") {
     const juce::String cached = manifestCache().loadFileAsString();
     if (!(cached.isNotEmpty() && parse(cached, m)))
         parse(juce::String::fromUTF8(AdaData::manifest_builtin_json, AdaData::manifest_builtin_jsonSize), m);
+    addFixedItems(m);
     linkKnown(m, s.known);
     s.manifest = m;
     for (auto& d : m.items) if (auto img = builtInIcon(d); img.isValid()) s.icons[d.id] = img;
@@ -267,7 +284,7 @@ void Catalog::run() {
     {
         std::lock_guard<std::mutex> l(mu);
         if (!known.empty()) s.known = known;
-        if (fromNet) s.manifest = m;
+        if (fromNet) { addFixedItems(m); s.manifest = m; }
         linkKnown(s.manifest, s.known);
         m = s.manifest;
         known = s.known;
@@ -302,6 +319,71 @@ void Catalog::run() {
     triggerAsyncUpdate();
 }
 
+// the text between "begin" and "end" when it starts at the last quote before "end" (a link in a web page)
+static juce::String linkEndingWith(const juce::String& body, const juce::String& ending) {
+    const int e = body.indexOf(ending);
+    if (e < 0) return {};
+    int b = e;
+    while (b > 0 && body[b - 1] != '"' && body[b - 1] != '\'' && body[b - 1] != '(' && body[b - 1] != ' ' && body[b - 1] != '>') b--;
+    juce::String u = body.substring(b, e + ending.length());
+    if (u.startsWith("//")) u = "https:" + u;
+    else if (u.startsWith("/")) u = "https://www.reaper.fm" + u;
+    else if (!u.startsWith("http")) u = "https://www.reaper.fm/" + u;
+    return httpsUrl(u) ? u : juce::String();
+}
+
+// REAPER: the newest version and its installer, read from reaper.fm
+static Remote fetchReaper(const ItemDef& it, const Cancelled& cancelled) {
+    Remote r;
+    juce::String body; int status = 0;
+    if (!httpGet("https://www.reaper.fm/download.php", body, status, 8000, cancelled, 1000000)) {
+        r.state = 2; r.error = status == 0 ? "no connection" : "reaper.fm answered " + juce::String(status);
+        return r;
+    }
+#if JUCE_WINDOWS
+    const juce::String link = linkEndingWith(body, "_x64-install.exe");
+#else
+    const juce::String link = linkEndingWith(body, "_universal.dmg");
+#endif
+    // ".../reaper786_universal.dmg" -> 7.86
+    const juce::String digits = link.fromLastOccurrenceOf("/reaper", false, false).initialSectionContainingOnly("0123456789");
+    if (link.isEmpty() || digits.length() < 3) { r.state = 2; r.error = "no version"; return r; }
+    r.version = digits.substring(0, 1) + "." + digits.substring(1);
+    r.asset = link;
+    r.page = "https://www.reaper.fm/download.php";
+    r.state = 1;
+    juce::ignoreUnused(it);
+    if (auto p = probe(link, 8000, cancelled); p.ok && p.size > 0) r.size = p.size;
+    return r;
+}
+
+// SWS: the newest stable version and its installer, read from sws-extension.org
+static Remote fetchSws(const ItemDef& it, const Cancelled& cancelled) {
+    Remote r;
+    juce::String body; int status = 0;
+    if (!httpGet("https://www.sws-extension.org/", body, status, 8000, cancelled, 1000000)) {
+        r.state = 2; r.error = status == 0 ? "no connection" : "sws-extension.org answered " + juce::String(status);
+        return r;
+    }
+#if JUCE_WINDOWS
+    const juce::String link = linkEndingWith(body, "-Windows-x64.exe");
+#elif defined(__aarch64__) || defined(__arm64__)
+    const juce::String link = linkEndingWith(body, "-Darwin-arm64.dmg");
+#else
+    const juce::String link = linkEndingWith(body, "-Darwin-x86_64.dmg");
+#endif
+    // ".../sws-2.14.0.7-Darwin-arm64.dmg" -> 2.14.0.7
+    const juce::String v = link.fromLastOccurrenceOf("/sws-", false, false).initialSectionContainingOnly("0123456789.");
+    if (link.isEmpty() || !plainTag(v) || v.isEmpty()) { r.state = 2; r.error = "no version"; return r; }
+    r.version = v;
+    r.asset = link;
+    r.page = "https://www.sws-extension.org/";
+    r.state = 1;
+    juce::ignoreUnused(it);
+    if (auto p = probe(link, 8000, cancelled); p.ok && p.size > 0) r.size = p.size;
+    return r;
+}
+
 Remote Catalog::fetch(const ItemDef& it, const std::map<juce::String, KnownTool>& known) {
     Remote r;
     const auto cancelled = [this] { return threadShouldExit(); };
@@ -320,6 +402,8 @@ Remote Catalog::fetch(const ItemDef& it, const std::map<juce::String, KnownTool>
         r.stamp = stamps.joinIntoString("|");
         return r;
     }
+    if (it.source == "reaper") return fetchReaper(it, cancelled);
+    if (it.source == "sws") return fetchSws(it, cancelled);
     if (it.source == "url") {
         r.asset = it.link;
         const Probe p = probe(it.link, 8000, cancelled);

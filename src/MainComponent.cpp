@@ -276,6 +276,18 @@ bool MainComponent::anyFiles() const {
     return false;
 }
 
+std::vector<int> MainComponent::shortcutItems() const {
+    std::vector<int> r;
+    for (auto i : allItems()) {
+        const auto& it = snap.manifest.items[(size_t)i];
+        if (!it.isFiles() || !it.here) continue;
+        bool merge = false;
+        for (auto& f : it.files) merge = merge || f.mode == "merge";
+        if (merge) r.push_back(i);
+    }
+    return r;
+}
+
 bool MainComponent::anyChips() const {
     for (auto i : allItems()) if (snap.manifest.items[(size_t)i].isPlugin() && snap.knownFor(snap.manifest.items[(size_t)i]) != nullptr) return true;
     return false;
@@ -296,7 +308,7 @@ std::vector<int> MainComponent::picked() const {
     std::vector<int> r;
     for (auto i : allItems()) {
         const auto& it = snap.manifest.items[(size_t)i];
-        if (eligible(it) && isTicked(it)) r.push_back(i);
+        if ((eligible(it) || (forced.count(it.id) && scope != rmScope)) && isTicked(it)) r.push_back(i);
     }
     return r;
 }
@@ -921,7 +933,7 @@ void MainComponent::sideContent(juce::Graphics* g) {
     const int hintH = hasHint ? juce::jmax(32, (int)para(nullptr, hintText, 12.0f, p.sub, 0, 0, (float)pw)) : 0;
     int bh = 10 + 12 + 38 + 14;
     if (hasHint) bh += hintH + 8;
-    if (choosing && !rm) { if (anyChips()) bh += 10 + 18 + 26; if (anyFiles()) bh += 10 + 56; }
+    if (choosing && !rm) { if (anyChips()) bh += 10 + 18 + 26; if (anyFiles()) bh += 10 + 56 + (shortcutItems().empty() ? 0 : 42); }
     if (choosing && rm) bh += 10 + 18 + (int)para(nullptr, goodText, 12.5f, p.sub, 0, 0, (float)pw);
     const int by = juce::jmax(listTop + 60, sr.getBottom() - bh);
 
@@ -962,6 +974,18 @@ void MainComponent::sideContent(juce::Graphics* g) {
                     g->drawText(titles[i], px + 30, yy, pw - 30, 28, juce::Justification::centredLeft, true);
                 }
                 yy += 28;
+            }
+            if (!shortcutItems().empty()) {
+                yy += 8;
+                const juce::Rectangle<int> r(px, yy, pw, 34);
+                add(r, updKeys, 0);
+                if (g != nullptr) {
+                    g->setColour(p.line); g->drawRoundedRectangle(r.toFloat().reduced(0.6f), 8.0f, 1.2f);
+                    g->setColour(p.ink.withMultipliedAlpha(hoverKind == updKeys ? 0.8f : 1.0f));
+                    g->setFont(L.sans(13.5f, 700));
+                    g->drawText("Update shortcuts now", r, juce::Justification::centred, false);
+                }
+                yy += 34;
             }
         }
     } else if (choosing && rm) {
@@ -1347,6 +1371,17 @@ void MainComponent::mouseUp(const juce::MouseEvent& e) {
                 recomputeDefaults(); relayout();
             }
             break;
+        case updKeys: {
+            if (mode != picking) break;
+            const auto items = shortcutItems();
+            if (items.empty()) break;
+            ticked.clear(); forced.clear();
+            for (auto i : items) { const auto& it = snap.manifest.items[(size_t)i]; ticked[it.id] = true; touched.insert(it.id); forced.insert(it.id); }
+            scope = selScope;
+            startRun(false);
+            forced.clear();
+            break;
+        }
         case backBtn: if (mode == confirm) { mode = picking; relayout(); } break;
         case showConfig:
             if (configFile.existsAsFile()) configFile.revealToUser(); else configFile.getParentDirectory().revealToUser();

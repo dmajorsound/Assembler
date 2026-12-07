@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "revision": 2,
+  "revision": 3,
   "updated": "2026-12-07T19:01:24Z",
   "message": {
     "show": false,
@@ -9,6 +9,138 @@
     "notes": ""
   },
   "items": [
+    {
+      "id": "reaper",
+      "name": "REAPER",
+      "what": "The DAW · newest version from reaper.fm",
+      "group": "REAPER",
+      "kind": "app",
+      "icon": "icons/reaper.png",
+      "manual": "https://www.reaper.fm/userguide.php",
+      "visible": true,
+      "preselect": true,
+      "platforms": {
+        "mac": true,
+        "win": true
+      },
+      "formats": {
+        "vst3": false,
+        "au": false,
+        "clap": false
+      },
+      "source": {
+        "type": "reaper"
+      },
+      "install": {
+        "macType": "dmg",
+        "winType": "exe",
+        "winArgs": "/S",
+        "admin": true,
+        "detectMac": "REAPER",
+        "detectWin": "REAPER"
+      },
+      "files": [],
+      "rev": 0
+    },
+    {
+      "id": "sws",
+      "name": "SWS Extension",
+      "what": "REAPER extension · newest stable version",
+      "group": "REAPER",
+      "kind": "extension",
+      "icon": "icons/sws.png",
+      "manual": "https://www.sws-extension.org/",
+      "visible": true,
+      "preselect": true,
+      "platforms": {
+        "mac": true,
+        "win": true
+      },
+      "formats": {
+        "vst3": false,
+        "au": false,
+        "clap": false
+      },
+      "source": {
+        "type": "sws"
+      },
+      "install": {
+        "macType": "dmg",
+        "winType": "exe",
+        "winArgs": "/S",
+        "admin": false,
+        "detectMac": "extension reaper_sws",
+        "detectWin": "extension reaper_sws"
+      },
+      "files": [],
+      "rev": 0
+    },
+    {
+      "id": "reaper-config",
+      "name": "REAPER config",
+      "what": "Course settings",
+      "group": "REAPER",
+      "kind": "config",
+      "icon": "icons/reaperblue.png",
+      "manual": "",
+      "visible": true,
+      "preselect": true,
+      "platforms": {
+        "mac": true,
+        "win": true
+      },
+      "formats": {
+        "vst3": false,
+        "au": false,
+        "clap": false
+      },
+      "source": {
+        "type": "files"
+      },
+      "install": {
+        "macType": "pkg",
+        "winType": "exe",
+        "winArgs": "/VERYSILENT",
+        "admin": true,
+        "detectMac": "",
+        "detectWin": ""
+      },
+      "files": [],
+      "rev": 0
+    },
+    {
+      "id": "reaper-shortcuts",
+      "name": "REAPER shortcuts",
+      "what": "Film Sound keys and menus",
+      "group": "REAPER",
+      "kind": "config",
+      "icon": "icons/reaperblue.png",
+      "manual": "",
+      "visible": true,
+      "preselect": true,
+      "platforms": {
+        "mac": true,
+        "win": true
+      },
+      "formats": {
+        "vst3": false,
+        "au": false,
+        "clap": false
+      },
+      "source": {
+        "type": "files"
+      },
+      "install": {
+        "macType": "pkg",
+        "winType": "exe",
+        "winArgs": "/VERYSILENT",
+        "admin": true,
+        "detectMac": "",
+        "detectWin": ""
+      },
+      "files": [],
+      "rev": 0
+    },
     {
       "id": "soundly",
       "name": "Soundly",
