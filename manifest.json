@@ -1,7 +1,7 @@
 {
   "schema": 1,
-  "revision": 1,
-  "updated": "2026-12-07T18:29:16.232Z",
+  "revision": 2,
+  "updated": "2026-12-07T19:01:24Z",
   "message": {
     "show": false,
     "title": "",
@@ -9,6 +9,191 @@
     "notes": ""
   },
   "items": [
+    {
+      "id": "soundly",
+      "name": "Soundly",
+      "what": "Sound library · free account",
+      "group": "Soundly",
+      "kind": "app",
+      "icon": "icons/soundly.png",
+      "manual": "https://getsoundly.com/support/",
+      "visible": true,
+      "preselect": true,
+      "platforms": {
+        "mac": true,
+        "win": true
+      },
+      "formats": {
+        "vst3": false,
+        "au": false,
+        "clap": false
+      },
+      "source": {
+        "type": "url",
+        "detect": "auto",
+        "version": "",
+        "mac": "https://storage.googleapis.com/soundlyapp/Soundly.dmg",
+        "win": "https://storage.googleapis.com/soundlyapp/soundly-setup.exe"
+      },
+      "install": {
+        "macType": "dmg",
+        "winType": "exe",
+        "winArgs": "/S",
+        "admin": true,
+        "detectMac": "Soundly",
+        "detectWin": "Soundly"
+      },
+      "files": [],
+      "rev": 0
+    },
+    {
+      "id": "soundly-place-it",
+      "name": "Place it",
+      "what": "Soundly plug-in · free",
+      "group": "Soundly",
+      "kind": "plugin",
+      "icon": "icons/soundlyplugins.png",
+      "manual": "https://getsoundly.com/tools",
+      "visible": true,
+      "preselect": true,
+      "platforms": {
+        "mac": true,
+        "win": true
+      },
+      "formats": {
+        "vst3": true,
+        "au": true,
+        "clap": false
+      },
+      "source": {
+        "type": "url",
+        "detect": "auto",
+        "version": "",
+        "mac": "https://storage.googleapis.com/soundly-plugins/Placeit.pkg",
+        "win": "https://storage.googleapis.com/soundly-plugins/Placeit-installer.exe"
+      },
+      "install": {
+        "macType": "pkg",
+        "winType": "exe",
+        "winArgs": "/S",
+        "admin": true,
+        "detectMac": "plugin Place it",
+        "detectWin": "plugin Place it"
+      },
+      "files": [],
+      "rev": 0
+    },
+    {
+      "id": "soundly-shape-it",
+      "name": "Shape it",
+      "what": "Soundly plug-in · free",
+      "group": "Soundly",
+      "kind": "plugin",
+      "icon": "icons/soundlyplugins.png",
+      "manual": "https://getsoundly.com/tools",
+      "visible": true,
+      "preselect": true,
+      "platforms": {
+        "mac": true,
+        "win": true
+      },
+      "formats": {
+        "vst3": true,
+        "au": true,
+        "clap": false
+      },
+      "source": {
+        "type": "url",
+        "detect": "auto",
+        "version": "",
+        "mac": "https://storage.googleapis.com/soundly-plugins/Shapeit.pkg",
+        "win": "https://storage.googleapis.com/soundly-plugins/Shapeit-installer.exe"
+      },
+      "install": {
+        "macType": "pkg",
+        "winType": "exe",
+        "winArgs": "/S",
+        "admin": true,
+        "detectMac": "plugin Shape it",
+        "detectWin": "plugin Shape it"
+      },
+      "files": [],
+      "rev": 0
+    },
+    {
+      "id": "kilohearts",
+      "name": "Kilohearts",
+      "what": "Free plug-ins · needs account",
+      "group": "Plug-ins",
+      "kind": "app",
+      "icon": "icons/kilohearts.png",
+      "manual": "https://kilohearts.com/faq/how_do_i_download_and_install_the_plugins",
+      "visible": true,
+      "preselect": true,
+      "platforms": {
+        "mac": true,
+        "win": true
+      },
+      "formats": {
+        "vst3": false,
+        "au": false,
+        "clap": false
+      },
+      "source": {
+        "type": "url",
+        "detect": "auto",
+        "version": "",
+        "mac": "https://kilohearts.com/data/install/_/mac",
+        "win": "https://kilohearts.com/data/install/_/win"
+      },
+      "install": {
+        "macType": "dmg",
+        "winType": "exe",
+        "winArgs": "",
+        "admin": false,
+        "detectMac": "Kilohearts Installer",
+        "detectWin": "Kilohearts"
+      },
+      "files": [],
+      "rev": 0
+    },
+    {
+      "id": "tdrnova",
+      "name": "TDR Nova",
+      "what": "Dynamic EQ · free · Tokyo Dawn Labs",
+      "group": "Plug-ins",
+      "kind": "plugin",
+      "icon": "icons/tdrnova.png",
+      "manual": "https://www.tokyodawn.net/tdr-nova/",
+      "visible": true,
+      "preselect": true,
+      "platforms": {
+        "mac": true,
+        "win": true
+      },
+      "formats": {
+        "vst3": true,
+        "au": true,
+        "clap": false
+      },
+      "source": {
+        "type": "url",
+        "detect": "manual",
+        "version": "2.2.3",
+        "mac": "https://www.tokyodawn.net/labs/Nova/2.2.3/TDR%20Nova.zip",
+        "win": "https://www.tokyodawn.net/labs/Nova/2.2.3/TDR%20Nova%20(installer).zip"
+      },
+      "install": {
+        "macType": "zip",
+        "winType": "zip",
+        "winArgs": "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART",
+        "admin": true,
+        "detectMac": "",
+        "detectWin": ""
+      },
+      "files": [],
+      "rev": 0
+    },
     {
       "id": "ahh",
       "name": "Ahh!",
