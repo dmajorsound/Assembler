@@ -14,7 +14,7 @@
     {
       "id": "soundly",
       "name": "Soundly",
-      "what": "Sound library · free account",
+      "what": "Sound library \u00b7 free account",
       "group": "Soundly",
       "kind": "app",
       "icon": "icons/soundly.png",
@@ -51,7 +51,7 @@
     {
       "id": "soundly-place-it",
       "name": "Place it",
-      "what": "Soundly plug-in · free",
+      "what": "Soundly plug-in \u00b7 free",
       "group": "Soundly",
       "kind": "plugin",
       "icon": "icons/soundlyplugins.png",
@@ -79,8 +79,8 @@
         "winType": "exe",
         "winArgs": "/S",
         "admin": true,
-        "detectMac": "",
-        "detectWin": ""
+        "detectMac": "plugin Place it",
+        "detectWin": "plugin Place it"
       },
       "files": [],
       "rev": 0
@@ -88,7 +88,7 @@
     {
       "id": "soundly-shape-it",
       "name": "Shape it",
-      "what": "Soundly plug-in · free",
+      "what": "Soundly plug-in \u00b7 free",
       "group": "Soundly",
       "kind": "plugin",
       "icon": "icons/soundlyplugins.png",
@@ -116,8 +116,8 @@
         "winType": "exe",
         "winArgs": "/S",
         "admin": true,
-        "detectMac": "",
-        "detectWin": ""
+        "detectMac": "plugin Shape it",
+        "detectWin": "plugin Shape it"
       },
       "files": [],
       "rev": 0
@@ -125,7 +125,7 @@
     {
       "id": "kilohearts",
       "name": "Kilohearts",
-      "what": "Free plug-ins · needs account",
+      "what": "Free plug-ins \u00b7 needs account",
       "group": "Plug-ins",
       "kind": "app",
       "icon": "icons/kilohearts.png",
@@ -162,7 +162,7 @@
     {
       "id": "tdrnova",
       "name": "TDR Nova",
-      "what": "Dynamic EQ · free · Tokyo Dawn Labs",
+      "what": "Dynamic EQ \u00b7 free \u00b7 Tokyo Dawn Labs",
       "group": "Plug-ins",
       "kind": "plugin",
       "icon": "icons/tdrnova.png",
@@ -199,7 +199,7 @@
     {
       "id": "ahh",
       "name": "Ahh!",
-      "what": "Room simulation · stereo, 5.1, Dolby Atmos",
+      "what": "Room simulation \u00b7 stereo, 5.1, Dolby Atmos",
       "group": "Plug-ins",
       "kind": "plugin",
       "icon": "icons/ahh.png",

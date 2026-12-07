@@ -19,7 +19,7 @@ static ItemDef mk(const char* id, const char* name, const char* what, const char
     d.source = source; d.installType = "dmg";
     if (d.source == "url") { d.detect = "manual"; d.version = "1.0"; d.link = "https://example.com/" + juce::String(id) + ".dmg"; }
     if (d.source == "github") d.repo = "dmajorsound/" + juce::String(id);
-    if (d.source == "files") { d.rev = 12; FileDef f; f.name = "x"; f.path = "files/x"; f.target = "{REAPER}/KeyMaps"; f.size = 40000; d.files.push_back(f); }
+    if (d.source == "files") { d.rev = 12; FileDef f; f.name = (id == "reaperconfig") ? "BD_config.ReaperConfigZip" : "x"; f.path = "files/x"; f.target = (id == "reaperconfig") ? "{REAPER}/Configurations" : "{REAPER}/KeyMaps"; f.size = 40000; d.files.push_back(f); }
     return d;
 }
 
@@ -96,11 +96,12 @@ int main(int argc, char** argv) {
         rs["tdrnova"] = { ItemStatus::waiting, 0.0, {} };
         run("running", 1160, 732, M::running, M::selScope, rs, { "reaper", "soundly", "kilohearts", "tdrnova" }, false, {}, {}, dark);
         std::map<juce::String, ItemStatus> ds;
-        for (auto id : { "reaper", "soundly", "kilohearts", "tdrnova", "reaperkeys" }) ds[id] = { ItemStatus::done, 1.0, {} };
-        run("after", 1160, 732, M::after, M::selScope, ds, { "reaper", "soundly", "kilohearts", "tdrnova", "reaperkeys" }, false, {}, {}, dark);
+        for (auto id : { "reaper", "soundly", "kilohearts", "tdrnova", "reaperkeys", "reaperconfig" }) ds[id] = { ItemStatus::done, 1.0, {} };
+        run("after", 1160, 732, M::after, M::selScope, ds, { "reaper", "soundly", "kilohearts", "tdrnova", "reaperkeys", "reaperconfig" }, false, {}, {}, dark);
+        run("after_tall", 1160, 1072, M::after, M::selScope, ds, { "reaper", "soundly", "kilohearts", "tdrnova", "reaperkeys", "reaperconfig" }, false, {}, {}, dark);
         std::map<juce::String, ItemStatus> fs = ds;
         fs["tdrnova"] = { ItemStatus::failed, 0.0, "The setup stopped with an error (5)" };
-        run("failed", 1160, 732, M::finished, M::selScope, fs, { "reaper", "soundly", "kilohearts", "tdrnova", "reaperkeys" }, false, {}, {}, dark);
+        run("failed", 1160, 732, M::finished, M::selScope, fs, { "reaper", "soundly", "kilohearts", "tdrnova", "reaperkeys", "reaperconfig" }, false, {}, {}, dark);
     }
     Look::get().setMode(Look::system);
     std::printf("snapshots in %s\n", dir.getFullPathName().toRawUTF8());
