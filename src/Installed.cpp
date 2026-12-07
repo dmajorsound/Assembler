@@ -178,6 +178,20 @@ static InstalledInfo detectKnown(const KnownTool& o) {
     return r;
 }
 
+// A plug-in of another vendor: the hint "plugin Place it" matches any plug-in file in the usual folders whose name contains
+// those words (spaces, dashes and case ignored). Used for items without a known file name.
+static bool pluginByName(const juce::String& hint, juce::StringArray& formats) {
+    const auto norm = [](const juce::String& x) { juce::String o; for (auto c : x.toLowerCase()) if (juce::CharacterFunctions::isLetterOrDigit(c)) o += c; return o; };
+    const juce::String want = norm(hint);
+    if (want.isEmpty()) return false;
+    for (bool user : { false, true })
+        for (auto& [fmt, dir] : pluginFolders(user))
+            for (auto& f : dir.findChildFiles(juce::File::findFilesAndDirectories, false))
+                if (f.getFileExtension().equalsIgnoreCase(pluginExtension(fmt)) && norm(f.getFileNameWithoutExtension()).contains(want))
+                    formats.addIfNotAlreadyThere(fmt);
+    return !formats.isEmpty();
+}
+
 InstalledInfo detectInstalled(const ItemDef& it, const KnownTool* known) {
     InstalledInfo r;
     r.record = readRecord(it.id);
@@ -201,6 +215,12 @@ InstalledInfo detectInstalled(const ItemDef& it, const KnownTool* known) {
         r.present = all;
         r.version = all ? r.record.version : juce::String();
         if (all || it.detectId.isEmpty()) return r;
+    }
+    if (it.detectId.startsWithIgnoreCase("plugin ")) {
+        const bool found = pluginByName(it.detectId.fromFirstOccurrenceOf("plugin ", false, true), r.formats);
+        r.present = found;
+        r.version = found ? (r.record.exists ? r.record.version : juce::String()) : juce::String();
+        return r;
     }
     if (it.detectId.isNotEmpty()) {
         juce::String v;

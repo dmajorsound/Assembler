@@ -94,6 +94,12 @@ juce::String tagsFor(const ItemDef& it) {
     const auto f = t.find(it.id);
     return (f == t.end() ? juce::String() : f->second) + " " + it.kind + " " + it.id;
 }
+
+// A REAPER config package (.ReaperConfigZip) that Assembler copied as a file: REAPER has to import it itself
+const FileDef* configZipOf(const ItemDef& it) {
+    for (auto& f : it.files) if (f.name.endsWithIgnoreCase(".ReaperConfigZip") && f.mode != "unzip") return &f;
+    return nullptr;
+}
 } // namespace
 
 // ---- setup -----------------------------------------------------------------------------------------------------------
@@ -1089,13 +1095,14 @@ void MainComponent::sideContent(juce::Graphics* g) {
             else miniRow(*it, it->what, "Waiting", p.sub, false, false, p.sub, true);
         }
     } else if (mode == after) {
-        std::vector<const ItemDef*> guided;
+        std::vector<const ItemDef*> guided, packs;
         bool rea = false, scan = false;
         for (auto& id : runQueue) {
             const auto f = runStatus.find(id);
             const ItemDef* it = itemOf(id);
             if (it == nullptr || f == runStatus.end() || f->second.phase != ItemStatus::done) continue;
             if (!runUninstall && guideFor(id) != nullptr) guided.push_back(it);
+            if (!runUninstall && it->isFiles() && configZipOf(*it) != nullptr) packs.push_back(it);
             if (it->isFiles() || it->installType == "dylib" || it->installType == "dll") rea = true;
             if (it->isPlugin()) scan = true;
         }
@@ -1162,13 +1169,36 @@ void MainComponent::sideContent(juce::Graphics* g) {
                 cy += 22;
             }
         }
+        for (auto* it : packs) {
+            const FileDef* cf = configZipOf(*it);
+            groupHead(it, it->name);
+            const auto key = it->id + ":import";
+            step(key + "1", 1, "In REAPER choose *Options, Import configuration...*", "Pick *" + cf->name + "*. Assembler put it in your REAPER Configurations folder.", doneKeys.count(key + "1") && doneKeys.at(key + "1"));
+            step(key + "2", 2, "Confirm in REAPER's import window", "REAPER takes it from there.", doneKeys.count(key + "2") && doneKeys.at(key + "2"));
+            configFile = resolveTarget(cf->target).getChildFile(cf->name);
+            const int bw = (int)textW(L.sans(12.5f, 700), "Show the file") + 44;
+            cy += 6;
+            add({ px + 32, cy, bw, 30 }, showConfig, 0, 2);
+            if (g != nullptr) {
+                const auto r = juce::Rectangle<float>((float)px + 32, (float)cy, (float)bw, 30);
+                g->setColour(p.accent);
+                g->drawRoundedRectangle(r.reduced(0.6f), 8.0f, 1.2f);
+                if (hoverKind == showConfig) { g->setColour(p.accent.withAlpha(0.07f)); g->fillRoundedRectangle(r.reduced(1.0f), 7.5f); }
+                g->setFont(L.sans(12.5f, 700));
+                g->drawText("Show the file", r.withTrimmedLeft(24), juce::Justification::centredLeft, false);
+                juce::Path o; o.startNewSubPath(r.getX() + 15, r.getCentreY() - 4); o.lineTo(r.getX() + 15, r.getCentreY() + 4); o.lineTo(r.getX() + 10, r.getCentreY() + 4);
+                o.lineTo(r.getX() + 10, r.getCentreY() - 4); o.closeSubPath();
+                g->strokePath(o, juce::PathStrokeType(1.3f));
+            }
+            cy += 30 + 4;
+        }
         if (rea || scan) {
             groupHead(nullptr, "In your DAW");
             int num = 1;
             if (rea) step("rea", num++, "Restart REAPER", runUninstall ? "So it stops loading what you removed." : "So it loads the new extensions and shortcuts.", doneKeys.count("rea") && doneKeys.at("rea"));
             if (scan) step("scan", num++, "Rescan plug-ins in your DAW", runUninstall ? "The removed plug-ins disappear from your list." : "In REAPER: Preferences, Plug-ins, VST, Re-scan.", doneKeys.count("scan") && doneKeys.at("scan"));
         }
-        if (guided.empty() && !rea && !scan) cy += (int)para(g, "Nothing left to do.", 12.5f, p.sub, (float)px, (float)cy + 12, (float)pw) + 12;
+        if (guided.empty() && packs.empty() && !rea && !scan) cy += (int)para(g, "Nothing left to do.", 12.5f, p.sub, (float)px, (float)cy + 12, (float)pw) + 12;
     } else {
         for (auto& id : runQueue) {
             const ItemDef* it = itemOf(id);
@@ -1318,6 +1348,9 @@ void MainComponent::mouseUp(const juce::MouseEvent& e) {
             }
             break;
         case backBtn: if (mode == confirm) { mode = picking; relayout(); } break;
+        case showConfig:
+            if (configFile.existsAsFile()) configFile.revealToUser(); else configFile.getParentDirectory().revealToUser();
+            break;
         case showFiles: {
             const juce::File f = workFolder();
             if (f.isDirectory()) f.revealToUser(); else logFile().revealToUser();

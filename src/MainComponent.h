@@ -38,7 +38,7 @@ public:
                       const juce::String& query, const std::set<juce::String>& ticks);
 
 private:
-    enum Kind { none, card, qicon, refresh, searchClear, scopeBtn, chip, extra, goBtn, backBtn, stepBtn, openGuide, showFiles,
+    enum Kind { none, card, qicon, refresh, searchClear, scopeBtn, chip, extra, goBtn, backBtn, stepBtn, openGuide, showConfig, showFiles,
                 updNote, site, barGo, barLater, barNotes };
     struct Hit { juce::Rectangle<int> r; Kind kind; int index; int region; };   // region: 0 fixed, 1 cards (scroll), 2 side list (scroll)
 
@@ -130,6 +130,7 @@ private:
 
     juce::TextEditor searchBox;
     std::vector<Hit> hits;
+    juce::File configFile;   // the REAPER config package that was just copied (for its "Show the file" button)
     std::vector<juce::String> stepKeys;          // the steps in the "after" panel (a hit's index points here)
     float u = 1.0f;
     int mainScrollY = 0, mainContentH = 0, sideScrollY = 0, sideContentH = 0;
