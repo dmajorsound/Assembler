@@ -1,7 +1,7 @@
 {
   "schema": 1,
-  "revision": 10,
-  "updated": "2026-12-08T20:38:00.006Z",
+  "revision": 9,
+  "updated": "2026-12-08T20:41:00.147Z",
   "message": {
     "show": true,
     "title": "New Reaper Shortcuts are available! please update",
@@ -79,8 +79,8 @@
     {
       "id": "reaper-config",
       "name": "REAPER config",
-      "what": "Course settings",
-      "group": "REAPER",
+      "what": "Reaper Config File",
+      "group": "REAPER setup",
       "kind": "config",
       "icon": "icons/reaperblue.png",
       "manual": "",
@@ -109,7 +109,7 @@
       "files": [
         {
           "name": "ReaperConfig_BD_2026.12.ReaperConfigZip",
-          "url": "https://www.dmajorsound.com/assembler/files/ReaperConfig_BD_2026.12.ReaperConfigZip",
+          "url": "https://dmajorsound..com/assembler/files/ReaperConfig_BD_2026.12.ReaperConfigZip",
           "size": 0,
           "sha256": "",
           "preset": "configs",
@@ -361,29 +361,7 @@
       "source": {
         "type": "github",
         "repo": "dmajorsound/Ahhh",
-        "channel": "latest",
-        "release": {
-          "version": "v1.5.3",
-          "page": "https://github.com/dmajorsound/Ahhh/releases/tag/v1.5.3",
-          "assets": [
-            {
-              "url": "https://github.com/dmajorsound/Ahhh/releases/download/v1.5.3/Ahh_1.5.3_installer_mac.dmg",
-              "size": 26323171
-            },
-            {
-              "url": "https://github.com/dmajorsound/Ahhh/releases/download/v1.5.3/Ahh_1.5.3_installer_win64.exe",
-              "size": 8710185
-            },
-            {
-              "url": "https://github.com/dmajorsound/Ahhh/releases/download/v1.5.3/Ahh_1.5.3_uninstaller_mac.pkg",
-              "size": 43489
-            },
-            {
-              "url": "https://github.com/dmajorsound/Ahhh/releases/download/v1.5.3/Ahh_1.5.3_uninstaller_win64.exe",
-              "size": 2097520
-            }
-          ]
-        }
+        "channel": "latest"
       },
       "install": {
         "macType": "pkg",
@@ -418,29 +396,7 @@
       "source": {
         "type": "github",
         "repo": "dmajorsound/Alfred-Denoiser",
-        "channel": "latest",
-        "release": {
-          "version": "v0.53-beta",
-          "page": "https://github.com/dmajorsound/Alfred-Denoiser/releases/tag/v0.53-beta",
-          "assets": [
-            {
-              "url": "https://github.com/dmajorsound/Alfred-Denoiser/releases/download/v0.53-beta/Alfred-0.53-beta-mac-uninstall.pkg",
-              "size": 43502
-            },
-            {
-              "url": "https://github.com/dmajorsound/Alfred-Denoiser/releases/download/v0.53-beta/Alfred-0.53-beta-mac.dmg",
-              "size": 341650967
-            },
-            {
-              "url": "https://github.com/dmajorsound/Alfred-Denoiser/releases/download/v0.53-beta/Alfred_0.53_beta_installer_win64.exe",
-              "size": 317681822
-            },
-            {
-              "url": "https://github.com/dmajorsound/Alfred-Denoiser/releases/download/v0.53-beta/Alfred_0.53_beta_uninstaller_win64.exe",
-              "size": 2103502
-            }
-          ]
-        }
+        "channel": "latest"
       },
       "install": {
         "macType": "pkg",
@@ -475,29 +431,7 @@
       "source": {
         "type": "github",
         "repo": "dmajorsound/Binocular",
-        "channel": "latest",
-        "release": {
-          "version": "v1.4.0",
-          "page": "https://github.com/dmajorsound/Binocular/releases/tag/v1.4.0",
-          "assets": [
-            {
-              "url": "https://github.com/dmajorsound/Binocular/releases/download/v1.4.0/Binocular-1.4.0-mac-uninstall.pkg",
-              "size": 43373
-            },
-            {
-              "url": "https://github.com/dmajorsound/Binocular/releases/download/v1.4.0/Binocular-1.4.0-mac.dmg",
-              "size": 22870290
-            },
-            {
-              "url": "https://github.com/dmajorsound/Binocular/releases/download/v1.4.0/Binocular-1.4.0-win64-uninstall.exe",
-              "size": 2100132
-            },
-            {
-              "url": "https://github.com/dmajorsound/Binocular/releases/download/v1.4.0/Binocular-1.4.0-win64.exe",
-              "size": 7632270
-            }
-          ]
-        }
+        "channel": "latest"
       },
       "install": {
         "macType": "pkg",
@@ -532,29 +466,7 @@
       "source": {
         "type": "github",
         "repo": "dmajorsound/OLAAF",
-        "channel": "latest",
-        "release": {
-          "version": "v1.0.1",
-          "page": "https://github.com/dmajorsound/OLAAF/releases/tag/v1.0.1",
-          "assets": [
-            {
-              "url": "https://github.com/dmajorsound/OLAAF/releases/download/v1.0.1/OLAAF-1.0.1-mac-uninstall.pkg",
-              "size": 43241
-            },
-            {
-              "url": "https://github.com/dmajorsound/OLAAF/releases/download/v1.0.1/OLAAF-1.0.1-mac.dmg",
-              "size": 1830484
-            },
-            {
-              "url": "https://github.com/dmajorsound/OLAAF/releases/download/v1.0.1/OLAAF-1.0.1-win64-uninstall.exe",
-              "size": 2104305
-            },
-            {
-              "url": "https://github.com/dmajorsound/OLAAF/releases/download/v1.0.1/OLAAF-1.0.1-win64.exe",
-              "size": 2634534
-            }
-          ]
-        }
+        "channel": "latest"
       },
       "install": {
         "macType": "pkg",
