@@ -290,7 +290,11 @@ void Runner::uninstallItem(PlanItem& it) {
     for (auto& f : rec.files) targets.addIfNotAlreadyThere(juce::File(f));
     // another vendor's plug-ins (hint "plugin Place it"): every plug-in file with that name in the usual folders
     if (!it.isKnown && !it.item.isFiles() && it.item.detectId.startsWithIgnoreCase("plugin "))
-        for (auto& f : pluginsByName(it.item.detectId.fromFirstOccurrenceOf("plugin ", false, true))) targets.addIfNotAlreadyThere(f);
+    {
+        const juce::String hint = it.item.detectId.fromFirstOccurrenceOf("plugin ", false, true);
+        for (auto& f : pluginsByName(hint)) targets.addIfNotAlreadyThere(f);
+        for (auto& f : aaxByName(hint)) targets.addIfNotAlreadyThere(f);   // (Pro Tools versions come out too)
+    }
     // Kilohearts: its plug-ins sit in their own folder inside the plug-in folders (the installer app itself is handled below)
     if (!it.isKnown && it.item.id == "kilohearts")
         for (bool user : { true, false })
@@ -540,8 +544,19 @@ juce::String macInstallScript(const std::vector<PlanItem*>& items, const juce::F
         const juce::String id = it->item.id;   // (a-z, 0-9, dash: safe inside the echo lines below)
         const juce::String file = shellQuote(dir.getChildFile(downloadName(*it)).getFullPathName());
         const juce::String type = it->isKnown ? juce::String("dmg") : it->item.installType;
+        // no Pro Tools (AAX) plug-ins: those a setup puts in the Avid folder are removed again, older ones stay
+        juce::String aaxGlob;
+        if (!it->isKnown && it->item.detectId.startsWithIgnoreCase("plugin ")) {
+            juce::StringArray words;
+            words.addTokens(it->item.detectId.fromFirstOccurrenceOf("plugin ", false, true), " ", "");
+            for (auto& w : words) { juce::String o; for (auto c : w) if (juce::CharacterFunctions::isLetterOrDigit(c) && c < 128) o += c; if (o.isNotEmpty()) aaxGlob << "*" << o; }
+            if (aaxGlob.isNotEmpty()) aaxGlob << "*.aaxplugin";
+        }
         sh << "\n# ---- " << id << "\n"
            << "echo \"start " << id << "\" >> \"$S\"\n";
+        if (aaxGlob.isNotEmpty())
+            sh << "AX=\"/Library/Application Support/Avid/Audio/Plug-Ins\"; AB=$(/usr/bin/mktemp /tmp/ada-aax.XXXXXX)\n"
+               << "/usr/bin/find \"$AX\" -maxdepth 1 -iname '" << aaxGlob << "' > \"$AB\" 2>/dev/null\n";
         if (type == "pkg") {
             sh << "if /usr/sbin/installer -pkg " << file << " -target / >> \"$L\" 2>&1; then echo \"ok " << id << "\" >> \"$S\"; "
                << "else echo \"fail " << id << " installer\" >> \"$S\"; fi\n";
@@ -590,6 +605,9 @@ juce::String macInstallScript(const std::vector<PlanItem*>& items, const juce::F
         } else {
             sh << "echo \"fail " << id << " installer\" >> \"$S\"\n";
         }
+        if (aaxGlob.isNotEmpty())
+            sh << "/usr/bin/find \"$AX\" -maxdepth 1 -iname '" << aaxGlob << "' 2>/dev/null | while IFS= read -r X; do /usr/bin/grep -qxF \"$X\" \"$AB\" || /bin/rm -rf \"$X\"; done\n"
+               << "/bin/rm -f \"$AB\"\n";
     }
     sh << "\n/usr/bin/killall -9 AudioComponentRegistrar >/dev/null 2>&1\n"   // hosts read the Audio Unit list again
        << "echo \"end\" >> \"$S\"\nexit 0\n";
@@ -706,6 +724,8 @@ void Runner::installAll(const std::vector<PlanItem*>& items, const juce::File& d
         juce::Array<juce::var> a;
         for (auto& s : setupArgs(*it)) a.add(s);
         o->setProperty("args", a);
+        if (!it->isKnown && it->item.detectId.startsWithIgnoreCase("plugin "))
+            o->setProperty("noAax", it->item.detectId.fromFirstOccurrenceOf("plugin ", false, true));
         list.add(juce::var(o));
     }
     bool refused = false;
@@ -763,7 +783,12 @@ int Runner::runElevatedJobs(const juce::File& jobFile) {
             if (!f.isAChildOf(folder) || !(f.hasFileExtension("exe") || f.hasFileExtension("msi")) || !f.existsAsFile()) { step("fail " + id + " missing"); continue; }
             juce::StringArray args;
             if (auto* a = j["args"].getArray()) for (auto& x : *a) if (x.toString().startsWith("/") || x.toString().startsWith("-")) args.add(x.toString());
+            // no Pro Tools (AAX) plug-ins: those the setup adds are removed again, older ones stay
+            const juce::String noAax = j["noAax"].toString();
+            const juce::Array<juce::File> aaxBefore = noAax.isNotEmpty() ? aaxByName(noAax) : juce::Array<juce::File>();
             const int rc = f.hasFileExtension("msi") ? runMsi(f) : runAndWait(f.getFullPathName(), args);
+            if (noAax.isNotEmpty())
+                for (auto& x : aaxByName(noAax)) if (!aaxBefore.contains(x)) x.deleteRecursively();
             logLine(id + ": setup ended with " + juce::String(rc));
             step((success(rc) ? "ok " : "fail ") + id + (success(rc) ? juce::String() : " installer"));
         }

@@ -71,9 +71,11 @@ struct Detector final : juce::Thread {
 struct Guide { juce::String title; bool open = false, watch = false; std::vector<std::pair<juce::String, juce::String>> steps; };
 const Guide* guideFor(const juce::String& id) {
     static const std::map<juce::String, Guide> g = {
-        { "reaper", { "REAPER", false, false, { { "Open *REAPER* once", "Then quit it again. This creates your settings folder." } } } },
+        { "reaper", { "REAPER", false, false, { { "Open *REAPER* once", "Then quit it again. This creates your settings folder." },
+                                                   { "Activate your REAPER license", "Your license is in your REAPER course on Moodle. Enter it in REAPER, it has to be activated after the installation." } } } },
         { "soundly", { "Soundly", false, false, { { "Open *Soundly*", "You find it with your other apps." },
-                                                    { "Sign in with your Soundly account", "No account yet? Create a free one in the app." } } } },
+                                                    { "Sign in with your Soundly account", "No account yet? Create a free one in the app." },
+                                                    { "Activate Soundly with your code", "Your activation code is in your Soundly course on Moodle. Enter it after signing in, it has to be activated after the installation." } } } },
         { "kilohearts", { "Kilohearts Installer", true, true,
             { { "Sign in or create a free account", "Use your school e-mail." },
               { "Choose *Kilohearts Essentials*", "The free bundle is enough for the course." },
