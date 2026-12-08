@@ -10,6 +10,8 @@ namespace ada {
 // Where Assembler's data lives: manifest.json, the icons and Bernd's own files, all in the Assembler repository on GitHub.
 // (The repository must be public: the app reads it without a login.)
 constexpr const char* kRepo = "dmajorsound/Assembler";
+// the toolkit list and the icons the admin page publishes live on the website; the GitHub copy is the fallback (and the home of older entries)
+constexpr const char* kServer = "https://dmajorsound.com/assembler/data/";
 constexpr const char* kRaw = "https://raw.githubusercontent.com/dmajorsound/Assembler/main/";
 
 // "v1.3.5", "0.52-beta", "1.4.0" -> {1, 3, 5}: the numbers of a version, at least three

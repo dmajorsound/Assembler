@@ -298,7 +298,8 @@ void Catalog::run() {
     // 1. the manifest, and Collector's list of the dmajorsound installers
     juce::String body; int status = 0;
     Manifest m;
-    const bool fromNet = httpGet(juce::String(kRaw) + "manifest.json", body, status, 8000, cancelled, 1000000) && parse(body, m);
+    bool fromNet = httpGet(juce::String(kServer) + "manifest.json", body, status, 8000, cancelled, 1000000) && parse(body, m);
+    if (!fromNet && !threadShouldExit()) { m = Manifest(); fromNet = httpGet(juce::String(kRaw) + "manifest.json", body, status, 8000, cancelled, 1000000) && parse(body, m); }
     if (threadShouldExit()) return;
     if (fromNet) { manifestCache().getParentDirectory().createDirectory(); manifestCache().replaceWithText(body); }
     std::map<juce::String, KnownTool> known;
@@ -334,7 +335,8 @@ void Catalog::run() {
         if (!have) if (auto img = builtInIcon(it); img.isValid()) { std::lock_guard<std::mutex> l(mu); s.icons[it.id] = img; have = true; }
         if (have || it.iconPath.isEmpty()) continue;
         juce::MemoryBlock mb; int st = 0;
-        if (httpGetData(juce::String(kRaw) + it.iconPath, mb, st, 6000, cancelled, 1000000)) {
+        if (httpGetData(juce::String(kServer) + it.iconPath, mb, st, 6000, cancelled, 1000000)
+            || httpGetData(juce::String(kRaw) + it.iconPath, mb, st, 6000, cancelled, 1000000)) {
             auto img = juce::ImageFileFormat::loadFrom(mb.getData(), mb.getSize());
             std::lock_guard<std::mutex> l(mu); s.icons[it.id] = img;
         }
