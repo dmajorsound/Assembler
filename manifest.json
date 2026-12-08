@@ -1,12 +1,13 @@
 {
   "schema": 1,
-  "revision": 5,
-  "updated": "2026-12-07T19:01:24Z",
+  "revision": 6,
+  "updated": "2026-12-08T19:30:19.934Z",
   "message": {
-    "show": false,
-    "title": "",
+    "show": true,
+    "title": "New Reaper Shortcuts are available! please update",
     "body": "",
-    "notes": ""
+    "notes": "",
+    "id": 6
   },
   "items": [
     {
