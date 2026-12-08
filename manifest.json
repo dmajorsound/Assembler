@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "revision": 6,
+  "revision": 7,
   "updated": "2026-12-08T19:30:19.934Z",
   "message": {
     "show": true,
@@ -112,7 +112,7 @@
     {
       "id": "reaper-shortcuts",
       "name": "REAPER shortcuts",
-      "what": "Film Sound keys and menus",
+      "what": "Reaper Key Commands Update",
       "group": "REAPER",
       "kind": "config",
       "icon": "icons/reaperblue.png",
