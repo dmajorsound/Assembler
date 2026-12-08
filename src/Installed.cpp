@@ -195,6 +195,23 @@ juce::Array<juce::File> pluginsByName(const juce::String& hint, juce::StringArra
     return out;
 }
 
+// Pro Tools plug-ins (AAX): Assembler never installs them, but takes them away again when a tool is uninstalled
+juce::Array<juce::File> aaxByName(const juce::String& hint) {
+    juce::Array<juce::File> out;
+    const auto norm = [](const juce::String& x) { juce::String o; for (auto c : x.toLowerCase()) if (juce::CharacterFunctions::isLetterOrDigit(c)) o += c; return o; };
+    const juce::String want = norm(hint);
+    if (want.isEmpty()) return out;
+#if JUCE_WINDOWS
+    const juce::File common = juce::File::getSpecialLocation(juce::File::globalApplicationsDirectory).getSiblingFile("Common Files");
+    const juce::File dir = juce::File(juce::SystemStats::getEnvironmentVariable("CommonProgramFiles", common.getFullPathName())).getChildFile("Avid/Audio/Plug-Ins");
+#else
+    const juce::File dir("/Library/Application Support/Avid/Audio/Plug-Ins");
+#endif
+    for (auto& f : dir.findChildFiles(juce::File::findFilesAndDirectories, false))
+        if (f.hasFileExtension("aaxplugin") && norm(f.getFileNameWithoutExtension()).contains(want)) out.addIfNotAlreadyThere(f);
+    return out;
+}
+
 static bool pluginByName(const juce::String& hint, juce::StringArray& formats) {
     pluginsByName(hint, &formats);
     return !formats.isEmpty();

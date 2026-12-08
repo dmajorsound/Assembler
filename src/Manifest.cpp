@@ -3,6 +3,9 @@
 #include "Net.h"
 #include "Util.h"
 #include "AdaData.h"
+#if JUCE_MAC
+ #include <sys/sysctl.h>
+#endif
 
 namespace ada {
 
@@ -13,6 +16,16 @@ static constexpr const char* kOs = "win";
 #else
 static constexpr const char* kOs = "mac";   // (Linux: not shipped; the tests pretend to be a Mac)
 #endif
+
+// true on a Mac with an Apple chip (also when Assembler itself runs through Rosetta)
+static bool appleSilicon() {
+#if JUCE_MAC
+    int v = 0; size_t n = sizeof(v);
+    return sysctlbyname("hw.optional.arm64", &v, &n, nullptr, 0) == 0 && v == 1;
+#else
+    return false;
+#endif
+}
 
 static juce::String str(const juce::var& v, const char* key) { return v[key].toString().trim(); }
 static bool flag(const juce::var& v, const char* key, bool def) { return v.hasProperty(key) ? (bool)v[key] : def; }
@@ -94,6 +107,8 @@ bool Catalog::parse(const juce::String& json, Manifest& m) {
                 d.detect = str(src, "detect") == "manual" ? "manual" : "auto";
                 d.version = str(src, "version");
                 d.link = str(src, kOs);
+                // a Mac with an Apple chip gets its own download, when the manifest has one ("macArm")
+                if (appleSilicon() && httpsUrl(str(src, "macArm"))) d.link = str(src, "macArm");
                 if (d.version.isNotEmpty() && !plainTag(d.version)) d.version.clear();
                 if (!httpsUrl(d.link)) d.link.clear();
                 if (d.link.isEmpty()) d.here = false;            // no link for this system: not offered here
@@ -367,6 +382,8 @@ static Remote fetchSws(const ItemDef& it, const Cancelled& cancelled) {
     }
 #if JUCE_WINDOWS
     const juce::String link = linkEndingWith(body, "-Windows-x64.exe");
+#elif JUCE_MAC
+    const juce::String link = appleSilicon() ? linkEndingWith(body, "-Darwin-arm64.dmg") : linkEndingWith(body, "-Darwin-x86_64.dmg");
 #elif defined(__aarch64__) || defined(__arm64__)
     const juce::String link = linkEndingWith(body, "-Darwin-arm64.dmg");
 #else
