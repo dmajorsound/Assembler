@@ -1,7 +1,7 @@
 {
   "schema": 1,
-  "revision": 8,
-  "updated": "2026-12-08T19:47:08.600Z",
+  "revision": 9,
+  "updated": "2026-12-08T20:33:04.085Z",
   "message": {
     "show": true,
     "title": "New Reaper Shortcuts are available! please update",
@@ -109,16 +109,16 @@
       "files": [
         {
           "name": "ReaperConfig_BD_2026.12.ReaperConfigZip",
-          "path": "files/reaper-config/ReaperConfig_BD_2026.12.ReaperConfigZip",
-          "size": 26268522,
-          "sha256": "b72245cfa996cb7dfe5531415083146dd6e25dfb6e9d8f86d0ba7d4c372a4336",
+          "url": "https://www.dmajorsound.com/assembler/files/ReaperConfig_BD_2026.12.ReaperConfigZip",
+          "size": 0,
+          "sha256": "",
           "preset": "configs",
           "mac": "{REAPER}/Configurations",
           "win": "{REAPER}\\Configurations",
           "mode": "replace"
         }
       ],
-      "rev": 1
+      "rev": 2
     },
     {
       "id": "reaper-shortcuts",
