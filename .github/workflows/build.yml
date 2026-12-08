@@ -19,8 +19,8 @@ on:
         default: ""
 
 env:
-  VERSION: "0.1.6 beta"              # shown in the footer and the installers
-  FILEVER: "0.1.6"              # used in the file names
+  VERSION: "0.1.7 beta"              # shown in the footer and the installers
+  FILEVER: "0.1.7"              # used in the file names
   JUCE_COMMIT: d60b7a78030661574a615b586d9325ba7a7fa7dd   # JUCE 9.0.5, the same as Collector and Ahh!
   TEST_FILE_MAC: https://github.com/dmajorsound/Binocular/releases/download/v1.0.9/Binocular-1.0.9-mac.dmg
   TEST_FILE_WIN: https://github.com/dmajorsound/Binocular/releases/download/v1.0.9/Binocular_1.0.9_installer_win64.exe
