@@ -356,6 +356,49 @@ void Runner::uninstallItem(PlanItem& it) {
     set(id, ItemStatus::done, 1.0, removed > 0 ? juce::String("Removed") : juce::String("Nothing to remove"));
 }
 
+// ---- REAPER configuration (.ReaperConfigZip): put straight into REAPER's folder, so nobody has to import it -------------
+
+namespace {
+bool reaperIsRunning() {
+    juce::ChildProcess pr;
+#if JUCE_MAC
+    if (!pr.start(juce::StringArray { "/usr/bin/pgrep", "-x", "REAPER" })) return false;
+    pr.readAllProcessOutput(); pr.waitForProcessToFinish(5000);
+    return pr.getExitCode() == 0;
+#elif JUCE_WINDOWS
+    if (!pr.start(juce::StringArray { "tasklist", "/FI", "IMAGENAME eq reaper.exe", "/NH" })) return false;
+    const auto out = pr.readAllProcessOutput(); pr.waitForProcessToFinish(5000);
+    return out.containsIgnoreCase("reaper.exe");
+#else
+    return false;
+#endif
+}
+
+// files that belong to the computer or to the person who made the package: never taken over
+bool configEntrySkipped(const juce::String& name) {
+    if (name.endsWith("/") || name.contains("/")) return false;   // sub folders (Scripts, KeyMaps, ...) are taken
+    const auto n = name.toLowerCase();
+    static const char* parts[] = { "plugins", "vstshells", "-bc.ini", "reaper-clap-", "wndpos", "midihw", "recentfx", "pinstates",
+                                   "hwoutfx", "configzip-info", "extstate", "license" };
+    for (auto* x : parts) if (n.contains(x)) return true;
+    return false;
+}
+
+// reaper.ini without the maker's own folders, recent files and audio device
+juce::String cleanedReaperIni(const juce::String& text, const juce::String& reaperDir) {
+    juce::StringArray keep;
+    for (auto& raw : juce::StringArray::fromLines(text)) {
+        const juce::String l = raw.replace("{REAPER}", reaperDir);   // paths inside REAPER's own folder are made for this computer
+        const auto lower = l.toLowerCase();
+        const bool own = (l.contains("/Users/") && !l.contains(reaperDir)) || l.contains("/Volumes/") || (l.contains(":\\") && !l.contains(reaperDir)) || lower.startsWith("alias_")
+                         || lower.contains("devnew=") || lower.startsWith("lastproject=") || lower.startsWith("projecttab")
+                         || lower.startsWith("recent") || lower.startsWith("lastrenderpath");
+        if (!own) keep.add(l);
+    }
+    return keep.joinIntoString("\n") + "\n";
+}
+} // namespace
+
 // ---- Bernd's files ----------------------------------------------------------------------------------------------------
 
 void Runner::installFiles(PlanItem& it, const juce::File& dir) {
@@ -376,6 +419,33 @@ void Runner::installFiles(PlanItem& it, const juce::File& dir) {
         const juce::File folder = resolveTarget(f.target);
         if (folder == juce::File()) { problem = f.name + ": the folder isn't allowed"; logLine(id + ": " + problem + " (" + f.target + ")"); continue; }
         if (!folder.createDirectory()) { problem = f.name + ": the folder can't be made"; continue; }
+        if (f.name.endsWithIgnoreCase(".ReaperConfigZip")) {
+            if (reaperIsRunning()) { problem = "Quit REAPER first, then try again."; continue; }
+            const juce::File rf = reaperFolder();
+            juce::ZipFile z(src);
+            if (z.getNumEntries() == 0 || !rf.createDirectory()) { problem = f.name + ": can't be opened"; continue; }
+            const juce::File backup = rf.getChildFile("Assembler backup " + juce::Time::getCurrentTime().formatted("%Y-%m-%d"));
+            const juce::File tmp = dir.getChildFile(id + "-config");
+            tmp.createDirectory();
+            int taken = 0;
+            for (int e = 0; e < z.getNumEntries(); e++) {
+                auto* en = z.getEntry(e);
+                if (en == nullptr || en->filename.endsWith("/") || configEntrySkipped(en->filename)) continue;
+                const juce::File dst = rf.getChildFile(en->filename);
+                if (dst.existsAsFile()) {   // what the student had stays safe in the backup folder
+                    const juce::File b = backup.getChildFile(en->filename);
+                    if (b.getParentDirectory().createDirectory() && !b.exists()) dst.copyFileTo(b);
+                }
+                if (en->filename == "reaper.ini") {
+                    if (!z.uncompressEntry(e, tmp, true).wasOk()) { problem = "reaper.ini can't be unpacked"; break; }
+                    if (!dst.replaceWithText(cleanedReaperIni(tmp.getChildFile("reaper.ini").loadFileAsString(), rf.getFullPathName()), false, false, "\n")) { problem = "reaper.ini can't be written"; break; }
+                } else if (!z.uncompressEntry(e, rf, true).wasOk()) { problem = en->filename + ": can't be written"; break; }
+                taken++;
+            }
+            tmp.deleteRecursively();
+            if (problem.isEmpty()) logLine(id + ": " + juce::String(taken) + " configuration files put into " + rf.getFullPathName() + (backup.isDirectory() ? " (your old ones: " + backup.getFullPathName() + ")" : ""));
+            continue;
+        }
         if (f.mode == "unzip") {
             // a ZIP from Bernd: unpacked into the folder (JUCE keeps every entry inside it)
             juce::ZipFile z(src);

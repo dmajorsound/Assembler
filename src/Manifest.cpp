@@ -116,6 +116,15 @@ bool Catalog::parse(const juce::String& json, Manifest& m) {
             } else if (d.source == "github") {
                 d.repo = str(src, "repo");
                 d.stableOnly = str(src, "channel") == "stable";
+                {   // the admin page looked the newest release up and wrote it down: students' Assembler then doesn't ask GitHub
+                    const juce::var rel = src["release"];
+                    if (rel.isObject() && plainTag(str(rel, "version")) && httpsUrl(str(rel, "page"))) {
+                        d.relVersion = str(rel, "version");
+                        d.relPage = str(rel, "page");
+                        if (auto* as = rel["assets"].getArray())
+                            for (auto& a : *as) if (httpsUrl(str(a, "url"))) d.relAssets.push_back({ str(a, "url"), (juce::int64)a["size"] });
+                    }
+                }
                 if (!plain(d.repo, 100, "/._-") || d.repo.indexOfChar('/') <= 0 || d.repo.contains("..")) continue;
                 if (!knownType(d.installType)) continue;
             } else if (d.source == "reaper" || d.source == "sws") {
@@ -439,6 +448,17 @@ Remote Catalog::fetch(const ItemDef& it, const std::map<juce::String, KnownTool>
     // github: the newest release (betas included unless Bernd picked "stable only")
     const bool isKnown = it.knownRepo.isNotEmpty() && known.count(it.knownRepo);
     juce::String body; int status = 0;
+    // 1. the manifest already knows the newest release
+    if (it.relVersion.isNotEmpty()) {
+        r.version = it.relVersion; r.page = it.relPage;
+        for (auto& a : it.relAssets) if (assetFits(a.first, it, isKnown)) { r.asset = a.first; r.size = a.second; break; }
+        r.state = 1;
+        if (r.asset.isEmpty()) r.error = "no installer for this system";
+        return r;
+    }
+    // 2. the last answer GitHub gave (kept on this computer), used when GitHub doesn't answer
+    const juce::File cacheFile = juce::File::getSpecialLocation(juce::File::userApplicationDataDirectory)
+        .getChildFile("Assembler/releases/" + it.repo.replaceCharacter('/', '_') + (it.stableOnly ? "_stable" : "") + ".json");
     const juce::String api = "https://api.github.com/repos/" + it.repo + (it.stableOnly ? "/releases/latest" : "/releases?per_page=1");
     if (httpGet(api, body, status, 6000, cancelled)) {
         const juce::var v = juce::JSON::parse(body);
@@ -452,11 +472,28 @@ Remote Catalog::fetch(const ItemDef& it, const std::map<juce::String, KnownTool>
                 if (assetFits(u, it, isKnown)) { r.asset = u; r.size = (juce::int64)f["size"]; break; }
             }
         r.state = r.version.isNotEmpty() ? 1 : 2;
+        if (r.state == 1 && cacheFile.getParentDirectory().createDirectory()) cacheFile.replaceWithText(body);
         if (r.state == 2) r.error = "no release";
         else if (r.asset.isEmpty()) r.error = "no installer for this system";
+    } else if (status != 404 && cacheFile.existsAsFile()) {
+        // GitHub doesn't answer (the limit for anonymous questions, or no connection): the last known release stays
+        const juce::var v = juce::JSON::parse(cacheFile.loadFileAsString());
+        const juce::var first = v.isArray() ? (v.size() > 0 ? v[0] : juce::var()) : v;
+        r.version = first["tag_name"].toString();
+        r.page = first["html_url"].toString();
+        if (plainTag(r.version) && httpsUrl(r.page)) {
+            if (auto* files = first["assets"].getArray())
+                for (auto& f : *files) {
+                    const juce::String u = f["browser_download_url"].toString();
+                    if (assetFits(u, it, isKnown)) { r.asset = u; r.size = (juce::int64)f["size"]; break; }
+                }
+            r.state = 1;
+            if (r.asset.isEmpty()) r.error = "no installer for this system";
+        }
+        if (r.state != 1) { r.state = 2; r.error = "no connection"; }
     } else {
         r.state = 2;
-        r.error = status == 0 ? "no connection" : status == 404 ? "no release" : "GitHub answered " + juce::String(status);
+        r.error = status == 0 ? "no connection" : status == 404 ? "no release" : status == 403 || status == 429 ? "GitHub limit" : "GitHub answered " + juce::String(status);
     }
     return r;
 }

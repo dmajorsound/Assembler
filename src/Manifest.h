@@ -48,6 +48,8 @@ struct ItemDef {
     juce::String link;                    // url: this system's download link
     juce::String repo;                    // github: "owner/name"
     bool stableOnly = false;              // github: newest release without betas
+    juce::String relVersion, relPage;     // github: the newest release as the admin page wrote it into the manifest (no question to GitHub then)
+    std::vector<std::pair<juce::String, juce::int64>> relAssets;   // its downloads: link, size
 
     juce::String installType;             // macOS: pkg | dmg | zip | dylib   Windows: exe | msi | zip | dll
     juce::String winArgs;                 // Windows: the setup's silent switches

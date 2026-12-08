@@ -99,7 +99,7 @@ juce::String tagsFor(const ItemDef& it) {
 
 // A REAPER config package (.ReaperConfigZip) that Assembler copied as a file: REAPER has to import it itself
 const FileDef* configZipOf(const ItemDef& it) {
-    for (auto& f : it.files) if (f.name.endsWithIgnoreCase(".ReaperConfigZip") && f.mode != "unzip") return &f;
+    (void)it;   // Assembler puts the configuration into REAPER itself now: nothing to import by hand
     return nullptr;
 }
 } // namespace
@@ -444,6 +444,7 @@ MainComponent::RowState MainComponent::rowState(const ItemDef& it) const {
         else if (r->error.contains("web page")) { s.status = "Link is a web page"; s.statusColour = p.redText; }
         else if (r->error == "no release") s.status = "No release yet";
         else if (r->error == "no installer for this system") s.status = "Not for this system";
+        else if (r->error == "GitHub limit") s.status = "GitHub busy, try later";
         else s.status = "No answer";
         return s;
     }
@@ -1221,7 +1222,7 @@ void MainComponent::sideContent(juce::Graphics* g) {
         if (rea || scan) {
             groupHead(nullptr, "In your DAW");
             int num = 1;
-            if (rea) step("rea", num++, "Restart REAPER", runUninstall ? "So it stops loading what you removed." : "So it loads the new extensions and shortcuts.", doneKeys.count("rea") && doneKeys.at("rea"));
+            if (rea) step("rea", num++, "Restart REAPER", runUninstall ? "So it stops loading what you removed." : "So it loads your new settings, extensions and shortcuts.", doneKeys.count("rea") && doneKeys.at("rea"));
             if (scan) step("scan", num++, "Rescan plug-ins in your DAW", runUninstall ? "The removed plug-ins disappear from your list." : "In REAPER: Preferences, Plug-ins, VST, Re-scan.", doneKeys.count("scan") && doneKeys.at("scan"));
         }
         if (guided.empty() && packs.empty() && !rea && !scan) cy += (int)para(g, "Nothing left to do.", 12.5f, p.sub, (float)px, (float)cy + 12, (float)pw) + 12;
@@ -1570,6 +1571,30 @@ void MainComponent::runFinished() {
             afterStuff = afterStuff || (!runUninstall && guideFor(id) != nullptr) || it->isFiles() || it->isPlugin() || it->installType == "dylib" || it->installType == "dll";
     }
     mode = bad > 0 || !afterStuff ? finished : after;
+    if (mode == after && !runUninstall) {
+        // what the students still have to do by hand: big and with a warning sign, the list on the side is easy to overlook
+        juce::StringArray todo;
+        bool restart = false, scanPlugins = false;
+        for (auto& id : runQueue) {
+            const auto f = runStatus.find(id);
+            const ItemDef* it = snap.item(id);
+            if (f == runStatus.end() || f->second.phase != ItemStatus::done || it == nullptr) continue;
+            if (const Guide* gd = guideFor(id)) {
+                todo.add(gd->title + ":");
+                for (auto& st : gd->steps) todo.add("   - " + st.first.removeCharacters("*") + ". " + st.second);
+            }
+            if (it->isFiles() || it->installType == "dylib" || it->installType == "dll") restart = true;
+            if (it->isPlugin()) scanPlugins = true;
+        }
+        if (restart) todo.add("Restart REAPER, so it loads your new settings, extensions and shortcuts.");
+        if (scanPlugins) todo.add("Rescan plug-ins in your DAW (REAPER: Preferences, Plug-ins, VST, Re-scan).");
+        if (!todo.isEmpty())
+            juce::AlertWindow::showAsync(juce::MessageBoxOptions()
+                .withIconType(juce::MessageBoxIconType::WarningIcon)
+                .withTitle("Almost done. Please do this now")
+                .withMessage("Assembler can't do these steps for you:\n\n" + todo.joinIntoString("\n"))
+                .withButton("OK, I will", 1).withAssociatedComponent(this), nullptr);
+    }
     sideScrollY = 0;
     detect();
     juce::WeakReference<MainComponent> weak(this);
