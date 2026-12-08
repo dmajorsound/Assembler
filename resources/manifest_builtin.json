@@ -101,7 +101,8 @@
         "detect": "auto",
         "version": "",
         "mac": "https://storage.googleapis.com/soundlyapp/Soundly.dmg",
-        "win": "https://storage.googleapis.com/soundlyapp/soundly-setup.exe"
+        "win": "https://storage.googleapis.com/soundlyapp/soundly-setup.exe",
+        "macArm": "https://storage.googleapis.com/soundlyapp/arm/Soundly.dmg"
       },
       "install": {
         "macType": "dmg",
