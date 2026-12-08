@@ -34,6 +34,8 @@ InstalledInfo detectInstalled(const ItemDef& it, const KnownTool* known);
 
 // the plug-in folders of this system: format -> folder
 std::map<juce::String, juce::File> pluginFolders(bool userLevel);
+// plug-in files whose name contains the words (spaces, dashes, case ignored); the formats found are added to "formats"
+juce::Array<juce::File> pluginsByName(const juce::String& hint, juce::StringArray* formats = nullptr);
 juce::String pluginExtension(const juce::String& format);   // "vst3" -> ".vst3", "au" -> ".component"
 
 } // namespace ada

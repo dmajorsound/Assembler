@@ -288,6 +288,17 @@ void Runner::uninstallItem(PlanItem& it) {
         } else if (it.known.file.isNotEmpty()) targets.add(expandPath(it.known.file));
     }
     for (auto& f : rec.files) targets.addIfNotAlreadyThere(juce::File(f));
+    // another vendor's plug-ins (hint "plugin Place it"): every plug-in file with that name in the usual folders
+    if (!it.isKnown && !it.item.isFiles() && it.item.detectId.startsWithIgnoreCase("plugin "))
+        for (auto& f : pluginsByName(it.item.detectId.fromFirstOccurrenceOf("plugin ", false, true))) targets.addIfNotAlreadyThere(f);
+    // Kilohearts: its plug-ins sit in their own folder inside the plug-in folders (the installer app itself is handled below)
+    if (!it.isKnown && it.item.id == "kilohearts")
+        for (bool user : { true, false })
+            for (auto& [fmt, dir] : pluginFolders(user)) {
+                juce::ignoreUnused(fmt);
+                const juce::File kh = dir.getChildFile("Kilohearts");
+                if (kh.isDirectory()) targets.addIfNotAlreadyThere(kh);
+            }
     juce::StringArray adminPaths;
 #if JUCE_MAC
     if (!it.isKnown && !it.item.isFiles() && it.item.detectId.isNotEmpty()) {

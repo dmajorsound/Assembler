@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "revision": 3,
+  "revision": 4,
   "updated": "2026-12-07T19:01:24Z",
   "message": {
     "show": false,
@@ -320,8 +320,8 @@
         "winType": "zip",
         "winArgs": "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART",
         "admin": true,
-        "detectMac": "",
-        "detectWin": ""
+        "detectMac": "plugin TDR Nova",
+        "detectWin": "plugin TDR Nova"
       },
       "files": [],
       "rev": 0
