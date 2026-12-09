@@ -27,6 +27,7 @@ struct PlanItem {
 struct Plan {
     std::vector<PlanItem> items;
     bool backup = false;             // back up REAPER's settings first
+    juce::File backupDir;            // where the student wants the backups (asked before the run starts)
     bool keepOwnKeys = true;         // merging shortcuts keeps the student's own
     bool uninstall = false;          // take the items off this computer instead of installing them
 };
@@ -35,7 +36,7 @@ struct ItemStatus {
     enum Phase { waiting, downloading, installing, done, failed, cancelled };
     Phase phase = waiting;
     double progress = 0.0;           // downloading: 0..1, -1 = size unknown
-    juce::String note;               // failed: the reason; done: a short note ("Backup in Documents/Assembler Backups")
+    juce::String note;               // failed: the reason; done: a short note ("Saved in the backup folder")
 };
 
 class Runner : private juce::Thread, private juce::AsyncUpdater {

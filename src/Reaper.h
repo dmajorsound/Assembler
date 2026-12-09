@@ -15,8 +15,8 @@ juce::File reaperFolder();
 juce::File resolveTarget(const juce::String& target);
 
 // Copies REAPER's settings (the ini files, KeyMaps, MenuSets and the Scripts folder) into one zip file in
-// Documents/Assembler Backups. Returns the zip, or an invalid file when there's nothing to back up or it didn't work.
-juce::File backupReaperSettings(juce::String& error);
+// the folder the student picked for backups. Returns the zip, or an invalid file when there's nothing to back up or it didn't work.
+juce::File backupReaperSettings(juce::String& error, const juce::File& folder);
 
 // Merges Bernd's shortcut lines (a .ReaperKeyMap or reaper-kb.ini text) into the student's reaper-kb.ini text.
 //   KEY lines   one key in one section has one action: Bernd's line replaces the student's - unless keepOwn is on and

@@ -88,8 +88,8 @@ void Runner::run() {
         { std::lock_guard<std::mutex> l(mu); cur = "Backing up your REAPER settings" + ellipsis; }
         set("backup", ItemStatus::installing, 1.0);
         juce::String err;
-        const juce::File zip = backupReaperSettings(err);
-        if (zip.existsAsFile()) set("backup", ItemStatus::done, 1.0, "Saved in Documents/Assembler Backups");
+        const juce::File zip = backupReaperSettings(err, plan.backupDir);
+        if (zip.existsAsFile()) set("backup", ItemStatus::done, 1.0, "Saved in " + plan.backupDir.getFileName());
         else if (err == "nothing to back up" || err.startsWith("REAPER's folder")) set("backup", ItemStatus::done, 1.0, "Nothing to back up yet");
         else {
             // without a backup, Bernd's files don't go in: the student's settings stay as they are
@@ -424,7 +424,7 @@ void Runner::installFiles(PlanItem& it, const juce::File& dir) {
             const juce::File rf = reaperFolder();
             juce::ZipFile z(src);
             if (z.getNumEntries() == 0 || !rf.createDirectory()) { problem = f.name + ": can't be opened"; continue; }
-            const juce::File backup = rf.getChildFile("Assembler backup " + juce::Time::getCurrentTime().formatted("%Y-%m-%d"));
+            const juce::File backup = plan.backupDir == juce::File() ? juce::File() : plan.backupDir.getChildFile("REAPER config files from " + juce::Time::getCurrentTime().formatted("%Y-%m-%d"));
             const juce::File tmp = dir.getChildFile(id + "-config");
             tmp.createDirectory();
             int taken = 0;
@@ -432,7 +432,7 @@ void Runner::installFiles(PlanItem& it, const juce::File& dir) {
                 auto* en = z.getEntry(e);
                 if (en == nullptr || en->filename.endsWith("/") || configEntrySkipped(en->filename)) continue;
                 const juce::File dst = rf.getChildFile(en->filename);
-                if (dst.existsAsFile()) {   // what the student had stays safe in the backup folder
+                if (dst.existsAsFile() && backup != juce::File()) {   // what the student had stays safe in the backup folder the student picked
                     const juce::File b = backup.getChildFile(en->filename);
                     if (b.getParentDirectory().createDirectory() && !b.exists()) dst.copyFileTo(b);
                 }

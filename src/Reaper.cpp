@@ -39,7 +39,8 @@ juce::File resolveTarget(const juce::String& target) {
 
 // ---- backup -----------------------------------------------------------------------------------------------------------
 
-juce::File backupReaperSettings(juce::String& error) {
+juce::File backupReaperSettings(juce::String& error, const juce::File& folder) {
+    if (folder == juce::File()) { error = "no backup folder"; return {}; }
     const juce::File rf = reaperFolder();
     if (!rf.isDirectory()) { error = "REAPER's folder isn't there yet"; return {}; }
     juce::ZipFile::Builder zip;
@@ -61,8 +62,7 @@ juce::File backupReaperSettings(juce::String& error) {
         }
     }
     if (n == 0) { error = "nothing to back up"; return {}; }
-    const juce::File out = juce::File::getSpecialLocation(juce::File::userDocumentsDirectory).getChildFile("Assembler Backups")
-                               .getChildFile("REAPER settings " + juce::Time::getCurrentTime().formatted("%Y-%m-%d %H-%M-%S") + ".zip");
+    const juce::File out = folder.getChildFile("REAPER settings " + juce::Time::getCurrentTime().formatted("%Y-%m-%d %H-%M-%S") + ".zip");
     out.getParentDirectory().createDirectory();
     juce::FileOutputStream os(out);
     if (!os.openedOk() || !zip.writeToStream(os, nullptr)) { error = "the backup can't be written"; out.deleteFile(); return {}; }

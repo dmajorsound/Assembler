@@ -92,6 +92,7 @@ private:
     // runs
     Plan makePlan(bool uninstall) const;
     void startRun(bool uninstall);
+    void beginRun(bool uninstall, const juce::File& backupDir);
     void runFinished();
     int currentQueueIndex() const;
 

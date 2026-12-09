@@ -472,7 +472,7 @@ juce::String MainComponent::beforeText(const ItemDef& it) const {
     const bool win = onWindows();
     const auto iit = installed.find(it.id);
     const bool present = iit != installed.end() && iit->second.present;
-    if (it.isFiles()) return "Assembler saves a backup first, then copies the course files into REAPER.";
+    if (it.isFiles()) return "Assembler saves a backup first (in a folder you choose), then copies the course files into REAPER.";
     if (it.installType == "dylib" || it.installType == "dll") return "Assembler copies it into your REAPER folder. Please quit REAPER first.";
     if (it.id == "kilohearts") return win ? "Windows asks for permission. Then the Kilohearts Installer opens."
                                           : "Your Mac asks for your password. Then the Kilohearts Installer opens.";
@@ -927,7 +927,7 @@ void MainComponent::sideContent(juce::Graphics* g) {
     const int listTop = y;
 
     // ---- the block at the bottom (its height first)
-    const juce::String goodText = "Assembler removes only what it installed. A backup of your REAPER settings is saved first.";
+    const juce::String goodText = "Assembler removes only what it installed. A backup of your REAPER settings is saved first, in a folder you choose.";
     const juce::String hintText = !n && choosing ? juce::String()
         : choosing ? (rm ? "Quit your DAW first. Assembler asks once more before it removes anything."
                          : "Quit your DAW first. Assembler installs one item after the other and tells you what to do.")
@@ -1542,7 +1542,40 @@ Plan MainComponent::makePlan(bool uninstall) const {
 
 void MainComponent::startRun(bool uninstall) {
     if (testMode || runner.isRunning()) return;
-    const Plan pl = makePlan(uninstall);
+    Plan pl = makePlan(uninstall);
+    if (pl.items.empty()) return;
+    bool configFiles = false;
+    for (auto& it : pl.items) configFiles = configFiles || (it.item.isFiles() && !uninstall);
+    if (pl.backup || configFiles) {
+        // the student says where the backups go (the folder used last time is offered first)
+        const juce::File last(settings().getValue("backup.dir", ""));
+        const juce::File docs = juce::File::getSpecialLocation(juce::File::userDocumentsDirectory);
+        const juce::File start = last.isDirectory() ? last : docs;
+        chooser = std::make_unique<juce::FileChooser>("Where should Assembler save your backup? (Pick a folder)", start, "");
+        chooser->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectDirectories,
+                             [w = juce::WeakReference<MainComponent>(this), uninstall](const juce::FileChooser& fc) {
+            if (w == nullptr) return;
+            const auto f = fc.getResult();
+            if (!f.isDirectory()) {
+                juce::AlertWindow::showAsync(juce::MessageBoxOptions().withIconType(juce::MessageBoxIconType::InfoIcon)
+                    .withTitle("Nothing was installed")
+                    .withMessage("Assembler needs a folder for your backup first. Click Install again and pick one.")
+                    .withButton("OK", 1).withAssociatedComponent(w.get()), nullptr);
+                return;
+            }
+            settings().setValue("backup.dir", f.getFullPathName());
+            settings().saveIfNeeded();
+            w->beginRun(uninstall, f);
+        });
+        return;
+    }
+    beginRun(uninstall, juce::File());
+}
+
+void MainComponent::beginRun(bool uninstall, const juce::File& backupDir) {
+    if (testMode || runner.isRunning()) return;
+    Plan pl = makePlan(uninstall);
+    pl.backupDir = backupDir;
     if (pl.items.empty()) return;
     runQueue.clear();
     for (auto& it : pl.items) runQueue.push_back(it.item.id);
