@@ -113,6 +113,9 @@ public:
     static bool parse(const juce::String& json, Manifest& m);
     // parses Collector's tools.json into known tools (by repository name)
     static void parseKnown(const juce::String& json, std::map<juce::String, KnownTool>& known);
+    // the newest releases of Bernd's tools as Collector's "Versions" action writes them (every 15 minutes, no GitHub limit)
+    struct Newest { juce::String version, page; std::vector<std::pair<juce::String, juce::int64>> assets; };
+    static void parseVersions(const juce::String& json, std::map<juce::String, Newest>& out);
     // the installer among a GitHub release's files for this system
     static bool assetFits(const juce::String& url, const ItemDef& it, bool known);
 
@@ -120,6 +123,7 @@ private:
     void run() override;
     void handleAsyncUpdate() override;
     Remote fetch(const ItemDef& it, const std::map<juce::String, KnownTool>& known);
+    std::map<juce::String, Newest> newest;                 // by repository name (lower case); only touched by the loading thread
     mutable std::mutex mu;
     Snapshot s;
 };

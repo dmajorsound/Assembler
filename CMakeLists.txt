@@ -6,7 +6,7 @@ set(CMAKE_OSX_DEPLOYMENT_TARGET "10.15" CACHE STRING "")
 set(CMAKE_OSX_ARCHITECTURES "arm64;x86_64" CACHE STRING "")
 # Windows: the C++ runtime built into Assembler.exe, so it runs on a PC without the Visual C++ Redistributable
 set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
-project(Assembler VERSION 0.1.8 LANGUAGES C CXX)
+project(Assembler VERSION 0.1.9 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -16,7 +16,7 @@ set(JUCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../juce" CACHE PATH "JUCE source folde
 add_subdirectory(${JUCE_DIR} juce EXCLUDE_FROM_ALL)
 
 # Assembler's version, shown in the footer and compared with the newest Assembler release on GitHub
-set(ADA_VERSION_SHOWN "0.1.8 beta" CACHE STRING "version as shown in the footer")
+set(ADA_VERSION_SHOWN "0.1.9 beta" CACHE STRING "version as shown in the footer")
 
 juce_add_gui_app(Assembler
   PRODUCT_NAME "Assembler"

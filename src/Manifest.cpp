@@ -10,6 +10,7 @@
 namespace ada {
 
 static const char* kKnownList = "https://raw.githubusercontent.com/dmajorsound/Collector/main/tools.json";
+static const char* kVersionsList = "https://raw.githubusercontent.com/dmajorsound/Collector/versions/versions.json";
 
 #if JUCE_WINDOWS
 static constexpr const char* kOs = "win";
@@ -225,6 +226,28 @@ bool Catalog::assetFits(const juce::String& url, const ItemDef& it, bool known) 
     return true;
 }
 
+// Collector's versions.json: { "tools": { "ahh": { "tag", "page", "files": [ { "url", "size" } ] }, ... } }.
+// The repository comes from the release page, so no extra list is needed.
+void Catalog::parseVersions(const juce::String& json, std::map<juce::String, Newest>& out) {
+    out.clear();
+    const juce::var root = juce::JSON::parse(json);
+    auto* tools = root["tools"].getDynamicObject();
+    if (tools == nullptr) return;
+    for (auto& p : tools->getProperties()) {
+        const juce::var& t = p.value;
+        Newest n;
+        n.version = t["tag"].toString();
+        n.page = t["page"].toString();
+        if (!plainTag(n.version) || !httpsUrl(n.page) || !n.page.startsWith("https://github.com/")) continue;
+        const juce::StringArray parts = juce::StringArray::fromTokens(n.page.fromFirstOccurrenceOf("https://github.com/", false, false), "/", "");
+        if (parts.size() < 2) continue;
+        const juce::String repo = parts[0] + "/" + parts[1];
+        if (auto* fs = t["files"].getArray())
+            for (auto& f : *fs) if (httpsUrl(f["url"].toString())) n.assets.push_back({ f["url"].toString(), (juce::int64)f["size"] });
+        out[repo.toLowerCase()] = n;
+    }
+}
+
 // ---- loading --------------------------------------------------------------------------------------------------------
 
 static juce::Image builtInIcon(const ItemDef& d) {
@@ -305,6 +328,11 @@ void Catalog::run() {
     std::map<juce::String, KnownTool> known;
     juce::String kb;
     if (httpGet(kKnownList, kb, status, 6000, cancelled, 300000)) parseKnown(kb, known);
+    {   // the newest releases of Bernd's tools: asked fresh every time, the manifest's baked copy is only the fallback
+        juce::String vb; int vs = 0;
+        newest.clear();
+        if (httpGet(kVersionsList, vb, vs, 6000, cancelled, 300000)) parseVersions(vb, newest);
+    }
     if (threadShouldExit()) return;
     {
         std::lock_guard<std::mutex> l(mu);
@@ -450,6 +478,17 @@ Remote Catalog::fetch(const ItemDef& it, const std::map<juce::String, KnownTool>
     // github: the newest release (betas included unless Bernd picked "stable only")
     const bool isKnown = it.knownRepo.isNotEmpty() && known.count(it.knownRepo);
     juce::String body; int status = 0;
+    // 0. Collector's list of the newest releases (updated every 15 minutes, not under GitHub's limit; it includes betas)
+    if (!it.stableOnly) {
+        const auto f = newest.find(it.repo.toLowerCase());
+        if (f != newest.end()) {
+            r.version = f->second.version; r.page = f->second.page;
+            for (auto& a : f->second.assets) if (assetFits(a.first, it, isKnown)) { r.asset = a.first; r.size = a.second; break; }
+            r.state = 1;
+            if (r.asset.isEmpty()) r.error = "no installer for this system";
+            return r;
+        }
+    }
     // 1. the manifest already knows the newest release
     if (it.relVersion.isNotEmpty()) {
         r.version = it.relVersion; r.page = it.relPage;

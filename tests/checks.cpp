@@ -58,6 +58,15 @@ int main(int argc, char** argv) {
     expect(ada::Catalog::parse(juce::String::fromUTF8(AdaData::manifest_builtin_json, AdaData::manifest_builtin_jsonSize), builtIn)
            && builtIn.items.size() == 11, "built-in manifest: 11 items");
     std::map<juce::String, ada::KnownTool> known;
+    {   // Collector's versions.json: the repository comes from the release page
+        std::map<juce::String, ada::Catalog::Newest> nv;
+        ada::Catalog::parseVersions(R"json({"schema":1,"tools":{
+          "ahh":{"tag":"v1.5.4","page":"https://github.com/dmajorsound/Ahhh/releases/tag/v1.5.4",
+                 "files":[{"url":"https://github.com/dmajorsound/Ahhh/releases/download/v1.5.4/Ahh_1.5.4_installer_mac.dmg","size":123}]},
+          "bad":{"tag":"v1;rm","page":"https://github.com/x/y/releases/tag/v1"}}})json", nv);
+        expect(nv.size() == 1 && nv.count("dmajorsound/ahhh"), "versions.json: one valid tool, keyed by repository");
+        expect(nv["dmajorsound/ahhh"].version == "v1.5.4" && nv["dmajorsound/ahhh"].assets.size() == 1, "versions.json: newest tag and files");
+    }
     ada::Catalog::parseKnown(juce::String::fromUTF8(AdaData::collector_tools_json, AdaData::collector_tools_jsonSize), known);
     expect(known.count("ahhh") && known["ahhh"].pkg == "Install Ahh.pkg" && known["ahhh"].formats.size() == 3, "Collector's tools.json: Ahh!");
 

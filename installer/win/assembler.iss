@@ -3,10 +3,10 @@
 ;   ISCC /DAppVer=1.0 /DFileVer=1.0 installer\win\assembler.iss
 ; Assembler's own update runs this setup with /SILENT: it closes Assembler, replaces it and starts it again.
 #ifndef AppVer
-  #define AppVer "0.1.8"
+  #define AppVer "0.1.9"
 #endif
 #ifndef FileVer
-  #define FileVer "0.1.8"
+  #define FileVer "0.1.9"
 #endif
 
 [Setup]
