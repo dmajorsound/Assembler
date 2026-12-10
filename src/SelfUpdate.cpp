@@ -5,7 +5,14 @@
 
 namespace ada {
 
-static const char* kApi = "https://api.github.com/repos/dmajorsound/Assembler/releases?per_page=1";
+// Where the newest Assembler release comes from, in this order. All three answer in the shape of GitHub's API
+// ("tag_name", "html_url", "assets"). GitHub's API allows only 60 requests an hour per internet connection (a whole
+// school shares one), so it is the last resort: the first two are plain files that have no such limit.
+static const char* kSources[] = {
+    "https://dmajorsound.com/software/dl.php?t=assembler&info=release",
+    "https://raw.githubusercontent.com/dmajorsound/Collector/versions/releases/Assembler.json",
+    "https://api.github.com/repos/dmajorsound/Assembler/releases?per_page=1",
+};
 
 // Assembler's own installer among the release's files: Assembler_<version>_mac.dmg or Assembler_<version>_win64.exe
 static bool ownInstaller(const juce::String& url) {
@@ -72,7 +79,13 @@ void SelfUpdate::run() {
 // the newest Assembler release: accepted only with a plain tag newer than this Assembler and our own page and installer
 void SelfUpdate::check() {
     juce::String body; int status = 0;
-    if (!httpGet(kApi, body, status, 5000, [this] { return threadShouldExit(); })) { st = upToDate; return; }
+    bool got = false;
+    for (const char* source : kSources) {
+        if (threadShouldExit()) return;
+        body.clear();
+        if (httpGet(source, body, status, 5000, [this] { return threadShouldExit(); }) && body.contains("\"tag_name\"")) { got = true; break; }
+    }   // (a source that doesn't answer: the next one)
+    if (!got) { st = upToDate; return; }
     const juce::var v = juce::JSON::parse(body);
     const juce::var first = v.isArray() && v.size() > 0 ? v[0] : juce::var();
     const juce::String t = first["tag_name"].toString(), p = first["html_url"].toString();
