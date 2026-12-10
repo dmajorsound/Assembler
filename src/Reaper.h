@@ -31,4 +31,20 @@ juce::String mergeKeymap(const juce::String& existing, const juce::String& incom
 // The keymap file REAPER reads its shortcuts from
 juce::File reaperKb();
 
+// Puts a REAPER configuration package (.ReaperConfigZip) into REAPER's folder rf, so nobody has to import it.
+//   - files that belong to the computer or to the person who made the package are never taken over
+//   - reaper.ini comes without the maker's own folders, recent files and audio device
+//   - reaper-kb.ini is merged with mergeKeymap (keepOwnKeys, previousKb), not replaced: the student's own shortcuts
+//     are treated the same way as with Bernd's shortcut files
+//   - what the student had is copied into backup first (when backup is a valid folder)
+// work: a folder Assembler may unpack into.
+struct ConfigResult {
+    int taken = 0;                 // files put into REAPER's folder
+    juce::String problem;          // "" = it worked
+    bool kbMerged = false;         // the package had shortcuts (reaper-kb.ini)
+    juce::StringArray kbWritten;   // then: the shortcut lines of the package that are in reaper-kb.ini now
+};
+ConfigResult applyConfigZip(const juce::File& zipFile, const juce::File& rf, const juce::File& backup, const juce::File& work,
+                            bool keepOwnKeys, const juce::StringArray& previousKb);
+
 } // namespace ada
