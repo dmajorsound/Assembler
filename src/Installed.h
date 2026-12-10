@@ -17,6 +17,7 @@ struct Record {
     int rev = 0;                   // files: the revision it copied
     juce::StringArray files;       // files: where it put them
     juce::StringArray kbLines;     // files + merge: the shortcut lines it wrote into reaper-kb.ini
+    juce::StringArray configs;     // files: the REAPER configuration packages it put into REAPER's folder (names)
 };
 Record readRecord(const juce::String& id);
 void writeRecord(const juce::String& id, const Record& r);

@@ -24,6 +24,7 @@ Record readRecord(const juce::String& id) {
     r.rev = (int)v["rev"];
     if (auto* a = v["files"].getArray()) for (auto& x : *a) r.files.add(x.toString());
     if (auto* a = v["kb"].getArray()) for (auto& x : *a) r.kbLines.add(x.toString());
+    if (auto* a = v["configs"].getArray()) for (auto& x : *a) r.configs.add(x.toString());
     return r;
 }
 
@@ -32,11 +33,13 @@ void writeRecord(const juce::String& id, const Record& r) {
     o->setProperty("version", r.version);
     o->setProperty("stamp", r.stamp);
     o->setProperty("rev", r.rev);
-    juce::Array<juce::var> f, k;
+    juce::Array<juce::var> f, k, c;
     for (auto& x : r.files) f.add(x);
     for (auto& x : r.kbLines) k.add(x);
+    for (auto& x : r.configs) c.add(x);
     o->setProperty("files", f);
     o->setProperty("kb", k);
+    o->setProperty("configs", c);
     o->setProperty("when", juce::Time::getCurrentTime().toISO8601(true));
     settings().setValue("rec." + id, juce::JSON::toString(juce::var(o), true));
     settings().saveIfNeeded();
@@ -226,8 +229,11 @@ InstalledInfo detectInstalled(const ItemDef& it, const KnownTool* known) {
         return r;
     }
     if (it.isFiles()) {
-        // Bernd's files: there when Assembler copied them and they are still in place
-        bool all = r.record.exists && !r.record.files.isEmpty();
+        // Bernd's files: there when Assembler copied them and they are still in place (a configuration package
+        // goes into REAPER's own files, so the record of it is enough - also one written by Assembler 0.1.10 and older)
+        bool config = !r.record.configs.isEmpty();
+        for (auto& f : it.files) config = config || f.name.endsWithIgnoreCase(".ReaperConfigZip");
+        bool all = r.record.exists && (!r.record.files.isEmpty() || config);
         for (auto& f : r.record.files) all = all && juce::File(f).exists();
         r.present = all;
         r.version = all ? "r" + juce::String(r.record.rev) : juce::String();
