@@ -10,6 +10,10 @@
 namespace ada {
 
 static const char* kKnownList = "https://raw.githubusercontent.com/dmajorsound/Collector/main/tools.json";
+// The newest releases: dmajorsound.com first (its download page asks GitHub itself, at most every 5 minutes, and knows a
+// new release within minutes), then Collector's file on the "versions" branch (GitHub runs that action late, sometimes
+// hours). Both have the same shape.
+static const char* kVersionsSite = "https://dmajorsound.com/software/dl.php?info=all";
 static const char* kVersionsList = "https://raw.githubusercontent.com/dmajorsound/Collector/versions/versions.json";
 
 #if JUCE_WINDOWS
@@ -329,9 +333,13 @@ void Catalog::run() {
     juce::String kb;
     if (httpGet(kKnownList, kb, status, 6000, cancelled, 300000)) parseKnown(kb, known);
     {   // the newest releases of Bernd's tools: asked fresh every time, the manifest's baked copy is only the fallback
-        juce::String vb; int vs = 0;
         newest.clear();
-        if (httpGet(kVersionsList, vb, vs, 6000, cancelled, 300000)) parseVersions(vb, newest);
+        for (auto* url : { kVersionsSite, kVersionsList }) {
+            juce::String vb; int vs = 0;
+            if (threadShouldExit()) break;
+            if (httpGet(url, vb, vs, 6000, cancelled, 300000)) parseVersions(vb, newest);
+            if (!newest.empty()) break;
+        }
     }
     if (threadShouldExit()) return;
     {
