@@ -52,4 +52,7 @@ juce::File expandPath(const juce::String& p);
 // Assembler's cache folder (downloads, the last manifest)
 juce::File cacheFolder();
 
+// "Mon, 05 May 2025 13:52:29 GMT" (an HTTP date, as in Last-Modified) as a time; juce::Time() when it can't be read
+juce::Time httpDate(const juce::String& s);
+
 } // namespace ada

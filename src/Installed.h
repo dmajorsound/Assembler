@@ -28,7 +28,12 @@ struct InstalledInfo {
     juce::String version;          // "" = there, but the version is unknown
     juce::StringArray formats;     // plug-ins: the formats found ("vst3", "au", "clap")
     Record record;                 // Assembler's own record
+    juce::Time since;              // found on the computer: when it was put there (juce::Time() = unknown)
 };
+
+// When a file or folder was put on this computer: the package receipt's install time (macOS), else when it was added
+// to its folder (macOS), else the later of its creation and last change. Run it from a background thread.
+juce::Time installTime(const juce::File& f);
 
 // (runs pkgutil on the Mac: call it from a background thread)
 InstalledInfo detectInstalled(const ItemDef& it, const KnownTool* known);

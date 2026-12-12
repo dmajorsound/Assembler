@@ -21,6 +21,7 @@ struct Probe {
     int status = 0;
     juce::String stamp, finalUrl, error;
     juce::int64 size = -1;
+    juce::Time modified;           // Last-Modified: when the file at the link last changed (juce::Time() = not said)
 };
 Probe probe(const juce::String& url, int timeoutMs = 8000, const Cancelled& cancelled = {});
 

@@ -79,6 +79,7 @@ Probe probe(const juce::String& url, int timeoutMs, const Cancelled& cancelled) 
         const juce::String type = header(h, "Content-Type").toLowerCase();
         if (type.startsWith("text/html")) { p.error = "the link opens a web page, not a file"; p.ok = false; return p; }
         p.stamp = stampFrom(h, p.size);
+        p.modified = httpDate(header(h, "Last-Modified"));
         p.ok = true;
         p.error.clear();
         return p;

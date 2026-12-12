@@ -92,11 +92,12 @@ static juce::String receiptVersion(const juce::String& id, bool* known = nullptr
 }
 
 // an app in /Applications or ~/Applications and its version (CFBundleShortVersionString)
-static bool appVersion(juce::String name, juce::String& version) {
+static bool appVersion(juce::String name, juce::String& version, juce::File* where = nullptr) {
     if (!name.endsWithIgnoreCase(".app")) name << ".app";
     for (auto base : { juce::File("/Applications"), juce::File::getSpecialLocation(juce::File::userHomeDirectory).getChildFile("Applications") }) {
         const juce::File app = base.getChildFile(name);
         if (!app.isDirectory()) continue;
+        if (where != nullptr) *where = app;
         const juce::File plist = app.getChildFile("Contents/Info.plist");
         if (auto x = juce::XmlDocument::parse(plist)) {
             if (auto* dict = x->getChildByName("dict"))
@@ -122,7 +123,7 @@ static juce::String innoVersion(const juce::String& appid, bool admin) {
 }
 
 // the entry in "Apps" whose name starts with the given text: its version ("" when there is none)
-static bool appsListEntry(const juce::String& name, juce::String& version) {
+static bool appsListEntry(const juce::String& name, juce::String& version, juce::Time* installed = nullptr) {
     const HKEY roots[] = { HKEY_LOCAL_MACHINE, HKEY_LOCAL_MACHINE, HKEY_CURRENT_USER };
     const REGSAM views[] = { KEY_WOW64_64KEY, KEY_WOW64_32KEY, 0 };
     for (int i = 0; i < 3; i++) {
@@ -142,6 +143,13 @@ static bool appsListEntry(const juce::String& name, juce::String& version) {
                 sz = sizeof(buf);
                 if (RegQueryValueExW(k2, L"DisplayVersion", nullptr, &type, (LPBYTE)buf, &sz) == ERROR_SUCCESS && type == REG_SZ)
                     version = juce::String(buf, (size_t)(sz / sizeof(wchar_t))).trimCharactersAtEnd(juce::String::charToString(0)).trim();
+                // InstallDate "20261210": the end of that day (it says the day only)
+                sz = sizeof(buf);
+                if (installed != nullptr && RegQueryValueExW(k2, L"InstallDate", nullptr, &type, (LPBYTE)buf, &sz) == ERROR_SUCCESS && type == REG_SZ) {
+                    const juce::String d = juce::String(buf, (size_t)(sz / sizeof(wchar_t))).trimCharactersAtEnd(juce::String::charToString(0)).trim();
+                    if (d.length() == 8 && d.containsOnly("0123456789"))
+                        *installed = juce::Time(d.substring(0, 4).getIntValue(), d.substring(4, 6).getIntValue() - 1, d.substring(6, 8).getIntValue(), 23, 59, 59, 0, true);
+                }
                 RegCloseKey(k2);
                 RegCloseKey(key);
                 return true;
@@ -153,6 +161,45 @@ static bool appsListEntry(const juce::String& name, juce::String& version) {
     return false;
 }
 #endif
+
+// ---- when something was installed ---------------------------------------------------------------------------------
+
+juce::Time installTime(const juce::File& f) {
+    if (!f.exists()) return {};
+#if JUCE_MAC
+    {   // installed from a package: the receipt says when ("install-time: 1765400000")
+        juce::ChildProcess p;
+        if (p.start(juce::StringArray { "/usr/sbin/pkgutil", "--file-info", f.getFullPathName() }, juce::ChildProcess::wantStdOut)) {
+            juce::int64 newest = 0;
+            for (auto& line : juce::StringArray::fromLines(p.readAllProcessOutput()))
+                if (line.startsWith("install-time:")) newest = juce::jmax(newest, line.fromFirstOccurrenceOf(":", false, false).trim().getLargeIntValue());
+            p.waitForProcessToFinish(5000);
+            if (newest > 1000000000) return juce::Time(newest * 1000);
+        }
+    }
+    {   // copied by hand (an app from a disk image): when it was added to its folder ("2026-12-10 14:03:11 +0000")
+        juce::ChildProcess p;
+        if (p.start(juce::StringArray { "/usr/bin/mdls", "-raw", "-name", "kMDItemDateAdded", f.getFullPathName() }, juce::ChildProcess::wantStdOut)) {
+            const juce::String out = p.readAllProcessOutput().trim();
+            p.waitForProcessToFinish(5000);
+            const auto t = juce::StringArray::fromTokens(out, " -:", "");
+            if (t.size() >= 6 && t[0].length() == 4 && t[0].containsOnly("0123456789"))
+                return juce::Time(t[0].getIntValue(), t[1].getIntValue() - 1, t[2].getIntValue(), t[3].getIntValue(), t[4].getIntValue(), t[5].getIntValue(), 0, false);
+        }
+    }
+#endif
+    return juce::jmax(f.getCreationTime(), f.getLastModificationTime());
+}
+
+// the earliest install time of several files (the oldest one decides)
+static juce::Time earliestInstall(const juce::Array<juce::File>& files) {
+    juce::Time t;
+    for (auto& f : files) {
+        const juce::Time x = installTime(f);
+        if (x != juce::Time() && (t == juce::Time() || x < t)) t = x;
+    }
+    return t;
+}
 
 // ---- the dmajorsound tools: exactly like Collector -------------------------------------------------------------
 
@@ -215,11 +262,6 @@ juce::Array<juce::File> aaxByName(const juce::String& hint) {
     return out;
 }
 
-static bool pluginByName(const juce::String& hint, juce::StringArray& formats) {
-    pluginsByName(hint, &formats);
-    return !formats.isEmpty();
-}
-
 InstalledInfo detectInstalled(const ItemDef& it, const KnownTool* known) {
     InstalledInfo r;
     r.record = readRecord(it.id);
@@ -251,16 +293,20 @@ InstalledInfo detectInstalled(const ItemDef& it, const KnownTool* known) {
         // a REAPER extension that someone else's installer put into UserPlugins (like SWS): a file that starts with the given name
         const juce::String prefix = it.detectId.fromFirstOccurrenceOf("extension ", false, true).trim();
         bool found = false;
+        juce::Array<juce::File> got;
         if (prefix.isNotEmpty())
             for (auto& f : reaperFolder().getChildFile("UserPlugins").findChildFiles(juce::File::findFiles, false, prefix + "*"))
-                if (f.hasFileExtension("dylib;dll")) found = true;
+                if (f.hasFileExtension("dylib;dll")) { found = true; got.add(f); }
         r.present = found;
+        if (found) r.since = earliestInstall(got);
         r.version = found ? (r.record.exists ? r.record.version : juce::String()) : juce::String();
         return r;
     }
     if (it.detectId.startsWithIgnoreCase("plugin ")) {
-        const bool found = pluginByName(it.detectId.fromFirstOccurrenceOf("plugin ", false, true), r.formats);
+        const auto files = pluginsByName(it.detectId.fromFirstOccurrenceOf("plugin ", false, true), &r.formats);
+        const bool found = !files.isEmpty();
         r.present = found;
+        if (found) r.since = earliestInstall(files);
         r.version = found ? (r.record.exists ? r.record.version : juce::String()) : juce::String();
         return r;
     }
@@ -270,9 +316,10 @@ InstalledInfo detectInstalled(const ItemDef& it, const KnownTool* known) {
 #if JUCE_MAC
         const bool looksLikeId = it.detectId.containsChar('.') && !it.detectId.endsWithIgnoreCase(".app") && !it.detectId.containsChar(' ');
         if (looksLikeId) { v = receiptVersion(it.detectId, &found); }
-        if (!found) found = appVersion(it.detectId, v);
+        juce::File app;
+        if (!found) { found = appVersion(it.detectId, v, &app); if (found) r.since = installTime(app); }
 #elif JUCE_WINDOWS
-        found = appsListEntry(it.detectId, v);
+        found = appsListEntry(it.detectId, v, &r.since);
 #endif
         if (found) {
             r.present = true;
@@ -281,9 +328,11 @@ InstalledInfo detectInstalled(const ItemDef& it, const KnownTool* known) {
         }
         // the Kilohearts Installer may be deleted after use: its plug-in folder then shows that Kilohearts is installed
         if (it.id == "kilohearts") {
+            juce::Array<juce::File> got;
             for (bool user : { false, true })
                 for (auto& [fmt, dir] : pluginFolders(user))
-                    if (dir.getChildFile("Kilohearts").isDirectory()) found = true;
+                    if (dir.getChildFile("Kilohearts").isDirectory()) { found = true; got.add(dir.getChildFile("Kilohearts")); }
+            if (found) r.since = earliestInstall(got);
             if (found) { r.present = true; r.version = r.record.exists ? r.record.version : juce::String(); return r; }
         }
         // the hint is the computer's own answer: not found means not installed (even if Assembler installed it once)

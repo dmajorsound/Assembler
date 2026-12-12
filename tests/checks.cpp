@@ -12,6 +12,7 @@
 #include "Util.h"
 #include "AdaData.h"
 #include <cstdio>
+#include <memory>
 
 static int failures = 0;
 static void expect(bool ok, const char* what) {
@@ -139,10 +140,10 @@ int main(int argc, char** argv) {
         plugins << "[vstcache]\nbernd=1\n";
         script << "-- lua\n";
         juce::ZipFile::Builder b;
-        b.addEntry(new juce::MemoryInputStream(ini.getMemoryBlock(), true), 9, "reaper.ini", juce::Time());
-        b.addEntry(new juce::MemoryInputStream(kbText.getMemoryBlock(), true), 9, "reaper-kb.ini", juce::Time());
-        b.addEntry(new juce::MemoryInputStream(plugins.getMemoryBlock(), true), 9, "reaper-vstplugins64.ini", juce::Time());
-        b.addEntry(new juce::MemoryInputStream(script.getMemoryBlock(), true), 9, "Scripts/x.lua", juce::Time());
+        b.addEntry(std::make_unique<juce::MemoryInputStream>(ini.getMemoryBlock(), true), 9, "reaper.ini", juce::Time());
+        b.addEntry(std::make_unique<juce::MemoryInputStream>(kbText.getMemoryBlock(), true), 9, "reaper-kb.ini", juce::Time());
+        b.addEntry(std::make_unique<juce::MemoryInputStream>(plugins.getMemoryBlock(), true), 9, "reaper-vstplugins64.ini", juce::Time());
+        b.addEntry(std::make_unique<juce::MemoryInputStream>(script.getMemoryBlock(), true), 9, "Scripts/x.lua", juce::Time());
         const juce::File zip = dir.getChildFile("test.ReaperConfigZip");
         { juce::FileOutputStream os(zip); os.setPosition(0); os.truncate(); b.writeToStream(os, nullptr); }
 
@@ -168,6 +169,18 @@ int main(int argc, char** argv) {
         ada::writeRecord(cfg.id, old);
         expect(ada::detectInstalled(cfg, nullptr).present, "config: installed after (a record without files)");
         ada::removeRecord(cfg.id);
+    }
+
+    // 6. dates: the server's Last-Modified, and when a file was put on this computer
+    {
+        const juce::Time t = ada::httpDate("Mon, 05 May 2025 13:52:29 GMT");
+        expect(t == juce::Time(2025, 4, 5, 13, 52, 29, 0, false), "Last-Modified is read (GMT)");
+        expect(ada::httpDate("") == juce::Time() && ada::httpDate("yesterday") == juce::Time(), "a date that can't be read: unknown");
+        const juce::File f = dir.getChildFile("installed.vst3");
+        f.replaceWithText("x");
+        const juce::Time now = juce::Time::getCurrentTime();
+        expect(ada::installTime(f) >= now - juce::RelativeTime::minutes(1) && ada::installTime(f) <= now + juce::RelativeTime::minutes(1), "install time of a file just put there");
+        expect(ada::installTime(dir.getChildFile("missing")) == juce::Time(), "install time of a missing file: unknown");
     }
 
     std::printf("%s\n", failures == 0 ? "all checks passed" : "SOME CHECKS FAILED");
