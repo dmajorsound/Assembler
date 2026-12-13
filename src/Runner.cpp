@@ -31,6 +31,19 @@ juce::String downloadName(const PlanItem& it) {
     return it.item.id + "." + it.item.installType;   // (id: a-z 0-9 dash, type: one of a few words)
 }
 
+// Alfred 0.55 works in real time only: its offline Enhance models Restore and Sidon are gone. Alfred 0.54 and older put
+// them next to the neural engine (macOS: /Library/Application Support/dmajorsound/Alfred, Windows: ProgramData\dmajorsound\Alfred),
+// and on a Mac Assembler installed them too (a choice Assembler doesn't name keeps the installer's default, which was "on").
+// Bernd decided (December 2026): once Alfred 0.55 or newer is installed, Assembler deletes the old model files.
+static const char* const kOldEnhanceFiles[] = { "restore.fp16.onnx", "restore-LICENSE-OpenRAIL.txt", "ENHANCE-NOTICES.txt",
+                                                "sidon-predictor.onnx", "sidon-vocoder.onnx", "Sidon-LICENSE-MIT.txt" };
+
+bool dropsOldEnhance(const PlanItem& it) {
+    // (an unknown version counts as older: then nothing is deleted)
+    return it.isKnown && it.known.repo.equalsIgnoreCase("Alfred-Denoiser") && it.remote.version.isNotEmpty()
+           && !newer("0.55", it.remote.version);
+}
+
 juce::String extensionName(const PlanItem& it) {
     const juce::String ext = "." + it.item.installType;   // .dylib / .dll
     juce::String n = it.remote.asset.upToFirstOccurrenceOf("?", false, false).fromLastOccurrenceOf("/", false, false);
@@ -607,8 +620,16 @@ juce::String macInstallScript(const std::vector<PlanItem*>& items, const juce::F
                 run << "  if [ ! -e \"$M\"/" << pkg << " ]; then\n"
                     << "    echo \"fail " << id << " missing\" >> \"$S\"\n"
                     << "  elif /usr/sbin/installer -pkg \"$M\"/" << pkg << " -target /" << choices << " >> \"$L\" 2>&1; then\n"
-                    << "    echo \"ok " << id << "\" >> \"$S\"\n"
-                    << "  else\n"
+                    << "    echo \"ok " << id << "\" >> \"$S\"\n";
+                if (dropsOldEnhance(*it)) {
+                    // Alfred 0.55 or newer: the old Enhance models (Restore, Sidon) go, and macOS forgets their packages
+                    run << "    D=\"/Library/Application Support/dmajorsound/Alfred\"\n";
+                    for (auto* f : kOldEnhanceFiles) run << "    /bin/rm -f \"$D/" << f << "\"\n";
+                    run << "    /usr/sbin/pkgutil --forget com.dmajorsound.alfred.restore >/dev/null 2>&1\n"
+                        << "    /usr/sbin/pkgutil --forget com.dmajorsound.alfred.sidon >/dev/null 2>&1\n"
+                        << "    echo \"Alfred: old Enhance models removed\" >> \"$L\"\n";
+                }
+                run << "  else\n"
                     << "    echo \"fail " << id << " installer\" >> \"$S\"\n"
                     << "  fi\n";
             } else {
@@ -760,6 +781,7 @@ void Runner::installAll(const std::vector<PlanItem*>& items, const juce::File& d
         juce::Array<juce::var> a;
         for (auto& s : setupArgs(*it)) a.add(s);
         o->setProperty("args", a);
+        if (dropsOldEnhance(*it)) o->setProperty("dropEnhance", true);
         if (!it->isKnown && it->item.detectId.startsWithIgnoreCase("plugin "))
             o->setProperty("noAax", it->item.detectId.fromFirstOccurrenceOf("plugin ", false, true));
         list.add(juce::var(o));
@@ -826,6 +848,13 @@ int Runner::runElevatedJobs(const juce::File& jobFile) {
             if (noAax.isNotEmpty())
                 for (auto& x : aaxByName(noAax)) if (!aaxBefore.contains(x)) x.deleteRecursively();
             logLine(id + ": setup ended with " + juce::String(rc));
+            // Alfred 0.55 or newer: the old Enhance models (Restore, Sidon) go (only these names, only in Alfred's folder)
+            if (success(rc) && (bool)j["dropEnhance"]) {
+                const juce::File d = juce::File::getSpecialLocation(juce::File::commonApplicationDataDirectory)
+                                         .getChildFile("dmajorsound").getChildFile("Alfred");
+                for (auto* name : kOldEnhanceFiles) d.getChildFile(name).deleteFile();
+                logLine(id + ": old Enhance models removed");
+            }
             step((success(rc) ? "ok " : "fail ") + id + (success(rc) ? juce::String() : " installer"));
         }
     return 0;

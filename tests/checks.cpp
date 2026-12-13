@@ -128,6 +128,29 @@ int main(int argc, char** argv) {
     expect(sh.contains("link-zip.zip") && sh.contains("install_from"), "script: zip and dmg links");
     expect(ada::downloadName(items[1]) == "link-pkg.pkg", "download name");
 
+    // 4b. Alfred 0.55: its installer is driven without restore/sidon; the old Enhance model files go after an update
+    {
+        const auto& al = known["alfred-denoiser"];
+        expect(known.count("alfred-denoiser") && al.always.size() == 1 && al.always[0] == "neural", "Collector's tools.json: Alfred, neural always on");
+        const auto alfredScript = [&](const juce::String& version) {
+            ada::PlanItem p; p.item = m.items[0]; p.item.id = "alfred"; p.known = al; p.isKnown = true; p.remote.version = version;
+            for (auto& [f, c] : p.known.formats) { p.choices.add(c); p.on.add(c); }
+            for (auto& c : p.known.always) { p.choices.add(c); p.on.add(c); }
+            std::vector<ada::PlanItem*> one { &p };
+            return ada::macInstallScript(one, dir, dir.getChildFile("status.txt"), dir.getChildFile("log.txt"));
+        };
+        const auto plist = [&] { return dir.getChildFile("alfred-choices.plist").loadFileAsString(); };
+        const auto s55 = alfredScript("v0.55-beta");
+        dir.getChildFile("install-alfred.sh").replaceWithText(s55, false, false, "\n");
+        expect(s55.contains("'Install Alfred.pkg'") && !plist().contains("restore") && !plist().contains("sidon") && plist().contains("neural"),
+               "Alfred: the choices name neither restore nor sidon");
+        expect(s55.contains("/bin/rm -f \"$D/sidon-vocoder.onnx\"") && s55.contains("pkgutil --forget com.dmajorsound.alfred.restore"),
+               "Alfred 0.55: the old Enhance models are deleted");
+        expect(!alfredScript("v0.54-beta").contains("sidon"), "Alfred 0.54: nothing is deleted");
+        expect(!alfredScript("").contains("sidon"), "Alfred, version unknown: nothing is deleted");
+        expect(alfredScript("v0.56").contains("restore.fp16.onnx"), "Alfred 0.56: deleted too");
+    }
+
     // 5. a REAPER configuration package: shortcuts merged, not replaced; reaper.ini cleaned; computer files left out
     {
         const juce::File rf = dir.getChildFile("REAPER"), backup = dir.getChildFile("backup"), work = dir.getChildFile("work");

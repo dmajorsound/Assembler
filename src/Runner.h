@@ -86,6 +86,9 @@ juce::String extensionName(const PlanItem& it);
 // files of the dmajorsound tools into dir. (Built on every system, so the Linux test can check it.)
 juce::String macInstallScript(const std::vector<PlanItem*>& items, const juce::File& dir, const juce::File& status, const juce::File& log);
 
+// Alfred 0.55 or newer is installed: the old Enhance model files (Restore, Sidon) are deleted afterwards (see Runner.cpp)
+bool dropsOldEnhance(const PlanItem& it);
+
 // the folder Assembler downloads into
 juce::File workFolder();
 
