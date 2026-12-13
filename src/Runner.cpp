@@ -622,12 +622,16 @@ juce::String macInstallScript(const std::vector<PlanItem*>& items, const juce::F
                     << "  elif /usr/sbin/installer -pkg \"$M\"/" << pkg << " -target /" << choices << " >> \"$L\" 2>&1; then\n"
                     << "    echo \"ok " << id << "\" >> \"$S\"\n";
                 if (dropsOldEnhance(*it)) {
-                    // Alfred 0.55 or newer: the old Enhance models (Restore, Sidon) go, and macOS forgets their packages
-                    run << "    D=\"/Library/Application Support/dmajorsound/Alfred\"\n";
-                    for (auto* f : kOldEnhanceFiles) run << "    /bin/rm -f \"$D/" << f << "\"\n";
-                    run << "    /usr/sbin/pkgutil --forget com.dmajorsound.alfred.restore >/dev/null 2>&1\n"
-                        << "    /usr/sbin/pkgutil --forget com.dmajorsound.alfred.sidon >/dev/null 2>&1\n"
-                        << "    echo \"Alfred: old Enhance models removed\" >> \"$L\"\n";
+                    // Alfred 0.55 or newer: the old Enhance models (Restore, Sidon) go, and macOS forgets their packages.
+                    // Assembler looks first: what Alfred's own installer already removed is left alone, and the log says so.
+                    run << "    D=\"/Library/Application Support/dmajorsound/Alfred\"; N=0\n";
+                    for (auto* f : kOldEnhanceFiles)
+                        run << "    if [ -e \"$D/" << f << "\" ]; then /bin/rm -f \"$D/" << f << "\"; N=$((N+1)); "
+                            << "echo \"Alfred: removed old " << f << "\" >> \"$L\"; fi\n";
+                    for (auto* r : { "restore", "sidon" })
+                        run << "    if /usr/sbin/pkgutil --pkg-info com.dmajorsound.alfred." << r << " >/dev/null 2>&1; then "
+                            << "/usr/sbin/pkgutil --forget com.dmajorsound.alfred." << r << " >/dev/null 2>&1; N=$((N+1)); fi\n";
+                    run << "    [ $N -eq 0 ] && echo \"Alfred: no old Enhance models left (Alfred's installer removed them, or they were never there)\" >> \"$L\"\n";
                 }
                 run << "  else\n"
                     << "    echo \"fail " << id << " installer\" >> \"$S\"\n"
@@ -852,8 +856,15 @@ int Runner::runElevatedJobs(const juce::File& jobFile) {
             if (success(rc) && (bool)j["dropEnhance"]) {
                 const juce::File d = juce::File::getSpecialLocation(juce::File::commonApplicationDataDirectory)
                                          .getChildFile("dmajorsound").getChildFile("Alfred");
-                for (auto* name : kOldEnhanceFiles) d.getChildFile(name).deleteFile();
-                logLine(id + ": old Enhance models removed");
+                // Assembler looks first: what Alfred's own setup already removed is left alone, and the log says so
+                int removed = 0;
+                for (auto* name : kOldEnhanceFiles) {
+                    const juce::File f = d.getChildFile(name);
+                    if (!f.existsAsFile()) continue;
+                    if (f.deleteFile()) { removed++; logLine(id + ": removed old " + juce::String(name)); }
+                    else logLine(id + ": couldn't remove old " + juce::String(name));
+                }
+                if (removed == 0) logLine(id + ": no old Enhance models left (Alfred's setup removed them, or they were never there)");
             }
             step((success(rc) ? "ok " : "fail ") + id + (success(rc) ? juce::String() : " installer"));
         }

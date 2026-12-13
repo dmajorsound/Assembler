@@ -146,6 +146,8 @@ int main(int argc, char** argv) {
                "Alfred: the choices name neither restore nor sidon");
         expect(s55.contains("/bin/rm -f \"$D/sidon-vocoder.onnx\"") && s55.contains("pkgutil --forget com.dmajorsound.alfred.restore"),
                "Alfred 0.55: the old Enhance models are deleted");
+        expect(s55.contains("if [ -e \"$D/sidon-vocoder.onnx\" ]") && s55.contains("--pkg-info com.dmajorsound.alfred.sidon"),
+               "Alfred 0.55: only what Alfred's installer left is deleted");
         expect(!alfredScript("v0.54-beta").contains("sidon"), "Alfred 0.54: nothing is deleted");
         expect(!alfredScript("").contains("sidon"), "Alfred, version unknown: nothing is deleted");
         expect(alfredScript("v0.56").contains("restore.fp16.onnx"), "Alfred 0.56: deleted too");
