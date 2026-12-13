@@ -443,8 +443,9 @@ static Remote fetchSws(const ItemDef& it, const Cancelled& cancelled) {
     r.asset = link;
     r.page = "https://www.sws-extension.org/";
     r.state = 1;
+    // when the newest version went online: an SWS that someone installed after that is up to date
+    if (auto p = probe(link, 8000, cancelled); p.ok) { r.fileDate = p.modified; if (p.size > 0) r.size = p.size; }
     juce::ignoreUnused(it);
-    if (auto p = probe(link, 8000, cancelled); p.ok && p.size > 0) r.size = p.size;
     return r;
 }
 
@@ -478,6 +479,7 @@ Remote Catalog::fetch(const ItemDef& it, const std::map<juce::String, KnownTool>
         } else {
             r.state = p.ok ? 1 : 2;
             r.stamp = p.stamp;
+            r.fileDate = p.modified;
             if (!p.ok) r.error = p.error;
         }
         if (p.ok && p.size > 0) r.size = p.size;

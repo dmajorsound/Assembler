@@ -125,4 +125,16 @@ juce::File cacheFolder() {
 #endif
 }
 
+juce::Time httpDate(const juce::String& s) {
+    // day-of-week, DD Mon YYYY HH:MM:SS GMT
+    const auto t = juce::StringArray::fromTokens(s.fromFirstOccurrenceOf(",", false, false).trim(), " :", "");
+    if (t.size() < 6) return {};
+    static const char* months[] = { "jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec" };
+    int month = -1;
+    for (int i = 0; i < 12; i++) if (t[1].toLowerCase().startsWith(months[i])) month = i;
+    const int day = t[0].getIntValue(), year = t[2].getIntValue(), h = t[3].getIntValue(), m = t[4].getIntValue(), sec = t[5].getIntValue();
+    if (month < 0 || day < 1 || day > 31 || year < 1990 || year > 2200 || h > 23 || m > 59 || sec > 60) return {};
+    return juce::Time(year, month, day, h, m, sec, 0, false);   // (GMT)
+}
+
 } // namespace ada

@@ -112,4 +112,65 @@ juce::String mergeKeymap(const juce::String& existing, const juce::String& incom
     return out.joinIntoString("\n") + "\n";
 }
 
+// ---- REAPER configuration packages (.ReaperConfigZip) --------------------------------------------------------------
+
+// files that belong to the computer or to the person who made the package: never taken over
+static bool configEntrySkipped(const juce::String& name) {
+    if (name.endsWith("/") || name.contains("/")) return false;   // sub folders (Scripts, KeyMaps, ...) are taken
+    const auto n = name.toLowerCase();
+    static const char* parts[] = { "plugins", "vstshells", "-bc.ini", "reaper-clap-", "wndpos", "midihw", "recentfx", "pinstates",
+                                   "hwoutfx", "configzip-info", "extstate", "license" };
+    for (auto* x : parts) if (n.contains(x)) return true;
+    return false;
+}
+
+// reaper.ini without the maker's own folders, recent files and audio device
+static juce::String cleanedReaperIni(const juce::String& text, const juce::String& reaperDir) {
+    juce::StringArray keep;
+    for (auto& raw : juce::StringArray::fromLines(text)) {
+        const juce::String l = raw.replace("{REAPER}", reaperDir);   // paths inside REAPER's own folder are made for this computer
+        const auto lower = l.toLowerCase();
+        const bool own = (l.contains("/Users/") && !l.contains(reaperDir)) || l.contains("/Volumes/") || (l.contains(":\\") && !l.contains(reaperDir)) || lower.startsWith("alias_")
+                         || lower.contains("devnew=") || lower.startsWith("lastproject=") || lower.startsWith("projecttab")
+                         || lower.startsWith("recent") || lower.startsWith("lastrenderpath");
+        if (!own) keep.add(l);
+    }
+    return keep.joinIntoString("\n") + "\n";
+}
+
+ConfigResult applyConfigZip(const juce::File& zipFile, const juce::File& rf, const juce::File& backup, const juce::File& work,
+                            bool keepOwnKeys, const juce::StringArray& previousKb) {
+    ConfigResult r;
+    juce::ZipFile z(zipFile);
+    if (z.getNumEntries() == 0 || !rf.createDirectory()) { r.problem = zipFile.getFileName() + ": can't be opened"; return r; }
+    const juce::File tmp = work.getChildFile("config-unpacked");
+    tmp.deleteRecursively();
+    tmp.createDirectory();
+    for (int e = 0; e < z.getNumEntries(); e++) {
+        auto* en = z.getEntry(e);
+        if (en == nullptr || en->filename.endsWith("/") || configEntrySkipped(en->filename)) continue;
+        const juce::File dst = rf.getChildFile(en->filename);
+        if (dst.existsAsFile() && backup != juce::File()) {   // what the student had stays safe in the backup folder the student picked
+            const juce::File b = backup.getChildFile(en->filename);
+            if (b.getParentDirectory().createDirectory() && !b.exists()) dst.copyFileTo(b);
+        }
+        const bool ini = en->filename == "reaper.ini", kb = en->filename == "reaper-kb.ini";
+        if (ini || kb) {
+            if (!z.uncompressEntry(e, tmp, true).wasOk()) { r.problem = en->filename + " can't be unpacked"; break; }
+            const juce::String text = tmp.getChildFile(en->filename).loadFileAsString();
+            juce::String result;
+            if (ini) result = cleanedReaperIni(text, rf.getFullPathName());
+            else {
+                // the package's shortcuts are merged: the student's own shortcuts stay when they asked for that
+                result = mergeKeymap(dst.loadFileAsString(), text, keepOwnKeys, previousKb, r.kbWritten);
+                r.kbMerged = true;
+            }
+            if (!dst.replaceWithText(result, false, false, "\n")) { r.problem = en->filename + " can't be written"; break; }
+        } else if (!z.uncompressEntry(e, rf, true).wasOk()) { r.problem = en->filename + ": can't be written"; break; }
+        r.taken++;
+    }
+    tmp.deleteRecursively();
+    return r;
+}
+
 } // namespace ada

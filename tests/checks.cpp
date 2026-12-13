@@ -7,10 +7,12 @@
 //   ada_checks <folder>
 #include "Manifest.h"
 #include "Reaper.h"
+#include "Installed.h"
 #include "Runner.h"
 #include "Util.h"
 #include "AdaData.h"
 #include <cstdio>
+#include <memory>
 
 static int failures = 0;
 static void expect(bool ok, const char* what) {
@@ -125,6 +127,61 @@ int main(int argc, char** argv) {
     expect(sh.contains("'Install Ahh.pkg'") && sh.contains("-applyChoiceChangesXML"), "script: Ahh! with its choices");
     expect(sh.contains("link-zip.zip") && sh.contains("install_from"), "script: zip and dmg links");
     expect(ada::downloadName(items[1]) == "link-pkg.pkg", "download name");
+
+    // 5. a REAPER configuration package: shortcuts merged, not replaced; reaper.ini cleaned; computer files left out
+    {
+        const juce::File rf = dir.getChildFile("REAPER"), backup = dir.getChildFile("backup"), work = dir.getChildFile("work");
+        rf.createDirectory(); work.createDirectory();
+        rf.getChildFile("reaper-kb.ini").replaceWithText(student, false, false, "\n");
+        rf.getChildFile("reaper.ini").replaceWithText("[REAPER]\nmine=1\n", false, false, "\n");
+        juce::MemoryOutputStream ini, kbText, plugins, script;
+        ini << "[REAPER]\nautosave=1\ndevnew=Bernds Interface\nlastproject=/Users/bernd/x.rpp\n";
+        kbText << bernd;
+        plugins << "[vstcache]\nbernd=1\n";
+        script << "-- lua\n";
+        juce::ZipFile::Builder b;
+        b.addEntry(std::make_unique<juce::MemoryInputStream>(ini.getMemoryBlock(), true), 9, "reaper.ini", juce::Time());
+        b.addEntry(std::make_unique<juce::MemoryInputStream>(kbText.getMemoryBlock(), true), 9, "reaper-kb.ini", juce::Time());
+        b.addEntry(std::make_unique<juce::MemoryInputStream>(plugins.getMemoryBlock(), true), 9, "reaper-vstplugins64.ini", juce::Time());
+        b.addEntry(std::make_unique<juce::MemoryInputStream>(script.getMemoryBlock(), true), 9, "Scripts/x.lua", juce::Time());
+        const juce::File zip = dir.getChildFile("test.ReaperConfigZip");
+        { juce::FileOutputStream os(zip); os.setPosition(0); os.truncate(); b.writeToStream(os, nullptr); }
+
+        auto cr = ada::applyConfigZip(zip, rf, backup, work, true, {});
+        const juce::String kb = rf.getChildFile("reaper-kb.ini").loadFileAsString();
+        expect(cr.problem.isEmpty() && cr.taken == 3, "config: three files taken, the plug-in list left out");
+        expect(!rf.getChildFile("reaper-vstplugins64.ini").exists() && rf.getChildFile("Scripts/x.lua").existsAsFile(), "config: scripts in, plug-in list out");
+        expect(cr.kbMerged && kb.contains("KEY 1 65 40001 0") && !kb.contains("KEY 1 65 40100 0"), "config + keep own: the student's key A stays");
+        expect(kb.contains("KEY 1 66 40002 0") && kb.contains("KEY 1 67 40101 0"), "config: the student's other keys stay, Bernd's new key is in");
+        const juce::String iniNow = rf.getChildFile("reaper.ini").loadFileAsString();
+        expect(iniNow.contains("autosave=1") && !iniNow.contains("devnew") && !iniNow.contains("lastproject"), "config: reaper.ini without Bernd's audio device and projects");
+        expect(backup.getChildFile("reaper-kb.ini").loadFileAsString() == student, "config: the student's old shortcuts are in the backup");
+
+        cr = ada::applyConfigZip(zip, rf, juce::File(), work, false, cr.kbWritten);
+        expect(rf.getChildFile("reaper-kb.ini").loadFileAsString().contains("KEY 1 65 40100 0"), "config without keep own: Bernd's key A wins");
+
+        // the row knows the package is in (Assembler's record), also with a record from an older Assembler
+        ada::ItemDef cfg; cfg.id = "zz-check-config"; cfg.source = "files";
+        ada::FileDef fd; fd.name = "Bernd.ReaperConfigZip"; cfg.files.push_back(fd);
+        ada::removeRecord(cfg.id);
+        expect(!ada::detectInstalled(cfg, nullptr).present, "config: not installed before");
+        ada::Record old; old.rev = 3;
+        ada::writeRecord(cfg.id, old);
+        expect(ada::detectInstalled(cfg, nullptr).present, "config: installed after (a record without files)");
+        ada::removeRecord(cfg.id);
+    }
+
+    // 6. dates: the server's Last-Modified, and when a file was put on this computer
+    {
+        const juce::Time t = ada::httpDate("Mon, 05 May 2025 13:52:29 GMT");
+        expect(t == juce::Time(2025, 4, 5, 13, 52, 29, 0, false), "Last-Modified is read (GMT)");
+        expect(ada::httpDate("") == juce::Time() && ada::httpDate("yesterday") == juce::Time(), "a date that can't be read: unknown");
+        const juce::File f = dir.getChildFile("installed.vst3");
+        f.replaceWithText("x");
+        const juce::Time now = juce::Time::getCurrentTime();
+        expect(ada::installTime(f) >= now - juce::RelativeTime::minutes(1) && ada::installTime(f) <= now + juce::RelativeTime::minutes(1), "install time of a file just put there");
+        expect(ada::installTime(dir.getChildFile("missing")) == juce::Time(), "install time of a missing file: unknown");
+    }
 
     std::printf("%s\n", failures == 0 ? "all checks passed" : "SOME CHECKS FAILED");
     return failures == 0 ? 0 : 1;

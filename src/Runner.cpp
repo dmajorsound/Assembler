@@ -374,29 +374,6 @@ bool reaperIsRunning() {
 #endif
 }
 
-// files that belong to the computer or to the person who made the package: never taken over
-bool configEntrySkipped(const juce::String& name) {
-    if (name.endsWith("/") || name.contains("/")) return false;   // sub folders (Scripts, KeyMaps, ...) are taken
-    const auto n = name.toLowerCase();
-    static const char* parts[] = { "plugins", "vstshells", "-bc.ini", "reaper-clap-", "wndpos", "midihw", "recentfx", "pinstates",
-                                   "hwoutfx", "configzip-info", "extstate", "license" };
-    for (auto* x : parts) if (n.contains(x)) return true;
-    return false;
-}
-
-// reaper.ini without the maker's own folders, recent files and audio device
-juce::String cleanedReaperIni(const juce::String& text, const juce::String& reaperDir) {
-    juce::StringArray keep;
-    for (auto& raw : juce::StringArray::fromLines(text)) {
-        const juce::String l = raw.replace("{REAPER}", reaperDir);   // paths inside REAPER's own folder are made for this computer
-        const auto lower = l.toLowerCase();
-        const bool own = (l.contains("/Users/") && !l.contains(reaperDir)) || l.contains("/Volumes/") || (l.contains(":\\") && !l.contains(reaperDir)) || lower.startsWith("alias_")
-                         || lower.contains("devnew=") || lower.startsWith("lastproject=") || lower.startsWith("projecttab")
-                         || lower.startsWith("recent") || lower.startsWith("lastrenderpath");
-        if (!own) keep.add(l);
-    }
-    return keep.joinIntoString("\n") + "\n";
-}
 } // namespace
 
 // ---- Bernd's files ----------------------------------------------------------------------------------------------------
@@ -413,6 +390,7 @@ void Runner::installFiles(PlanItem& it, const juce::File& dir) {
     next.stamp = it.remote.stamp;   // files on Bernd's server: what they were when Assembler copied them
     const juce::File sub = dir.getChildFile(id);
     juce::String problem;
+    bool kbSet = false;   // (an item with a config package and a shortcut file: the lines of both are remembered)
     int k = 0;
     for (auto& f : it.item.files) {
         const juce::File src = sub.getChildFile(juce::String(k++) + "_" + f.name);
@@ -422,28 +400,13 @@ void Runner::installFiles(PlanItem& it, const juce::File& dir) {
         if (f.name.endsWithIgnoreCase(".ReaperConfigZip")) {
             if (reaperIsRunning()) { problem = "Quit REAPER first, then try again."; continue; }
             const juce::File rf = reaperFolder();
-            juce::ZipFile z(src);
-            if (z.getNumEntries() == 0 || !rf.createDirectory()) { problem = f.name + ": can't be opened"; continue; }
             const juce::File backup = plan.backupDir == juce::File() ? juce::File() : plan.backupDir.getChildFile("REAPER config files from " + juce::Time::getCurrentTime().formatted("%Y-%m-%d"));
-            const juce::File tmp = dir.getChildFile(id + "-config");
-            tmp.createDirectory();
-            int taken = 0;
-            for (int e = 0; e < z.getNumEntries(); e++) {
-                auto* en = z.getEntry(e);
-                if (en == nullptr || en->filename.endsWith("/") || configEntrySkipped(en->filename)) continue;
-                const juce::File dst = rf.getChildFile(en->filename);
-                if (dst.existsAsFile() && backup != juce::File()) {   // what the student had stays safe in the backup folder the student picked
-                    const juce::File b = backup.getChildFile(en->filename);
-                    if (b.getParentDirectory().createDirectory() && !b.exists()) dst.copyFileTo(b);
-                }
-                if (en->filename == "reaper.ini") {
-                    if (!z.uncompressEntry(e, tmp, true).wasOk()) { problem = "reaper.ini can't be unpacked"; break; }
-                    if (!dst.replaceWithText(cleanedReaperIni(tmp.getChildFile("reaper.ini").loadFileAsString(), rf.getFullPathName()), false, false, "\n")) { problem = "reaper.ini can't be written"; break; }
-                } else if (!z.uncompressEntry(e, rf, true).wasOk()) { problem = en->filename + ": can't be written"; break; }
-                taken++;
-            }
-            tmp.deleteRecursively();
-            if (problem.isEmpty()) logLine(id + ": " + juce::String(taken) + " configuration files put into " + rf.getFullPathName() + (backup.isDirectory() ? " (your old ones: " + backup.getFullPathName() + ")" : ""));
+            const ConfigResult cr = applyConfigZip(src, rf, backup, dir.getChildFile(id + "-config"), plan.keepOwnKeys, rec.kbLines);
+            if (cr.problem.isNotEmpty()) { problem = cr.problem; continue; }
+            // remembered, so the row shows "Up to date" next time (the files themselves stay when the item is removed)
+            next.configs.add(f.name);
+            if (cr.kbMerged) { if (kbSet) next.kbLines.mergeArray(cr.kbWritten); else next.kbLines = cr.kbWritten; kbSet = true; }
+            logLine(id + ": " + juce::String(cr.taken) + " configuration files put into " + rf.getFullPathName() + (backup.isDirectory() ? " (your old ones: " + backup.getFullPathName() + ")" : ""));
             continue;
         }
         if (f.mode == "unzip") {
@@ -472,7 +435,10 @@ void Runner::installFiles(PlanItem& it, const juce::File& dir) {
             if (!kb.getParentDirectory().isDirectory()) continue;   // (no REAPER yet: the file in KeyMaps is enough)
             juce::StringArray written;
             const juce::String merged = mergeKeymap(kb.loadFileAsString(), src.loadFileAsString(), plan.keepOwnKeys, rec.kbLines, written);
-            if (kb.replaceWithText(merged, false, false, "\n")) next.kbLines = written;
+            if (kb.replaceWithText(merged, false, false, "\n")) {
+                if (kbSet) next.kbLines.mergeArray(written); else next.kbLines = written;
+                kbSet = true;
+            }
             else problem = "reaper-kb.ini can't be written";
         }
     }

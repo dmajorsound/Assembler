@@ -86,6 +86,7 @@ struct Remote {
     juce::String page;                    // release page (github)
     juce::int64 size = 0;                 // download size in bytes (0 = unknown)
     juce::String error;                   // why there's no answer
+    juce::Time fileDate;                  // links and SWS: when the file online last changed (juce::Time() = unknown)
 };
 
 class Catalog : private juce::Thread, private juce::AsyncUpdater {

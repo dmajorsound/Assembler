@@ -452,16 +452,23 @@ MainComponent::RowState MainComponent::rowState(const ItemDef& it) const {
     if (detecting || in == nullptr) { s.status = "Looking" + kEllipsis; return s; }
     if (!in->present) { s.status = "Not installed"; s.statusColour = p.accent; s.needed = true; return s; }
 
+    // installed without Assembler (no record to compare with): up to date when it was put on this computer after
+    // the newest file went online. (Older than that: Assembler can't tell, so it just says "Installed".)
+    const bool installedAfterOnline = in->since != juce::Time() && r != nullptr && r->state == 1 && r->fileDate != juce::Time()
+                                      && in->since >= r->fileDate;
+    const auto upToDate = [&] { s.status = "Up to date"; s.statusColour = p.green; s.check = true; return s; };
+
     bool update = false;
     if (it.isFiles()) {
         if (in->record.rev < it.rev) update = true;
         else if (r != nullptr && r->state == 1 && r->stamp.isNotEmpty() && in->record.stamp.isNotEmpty() && r->stamp != in->record.stamp) update = true;
     } else if (watched) {
         if (r != nullptr && r->state == 1 && r->stamp.isNotEmpty() && in->record.stamp.isNotEmpty() && r->stamp != in->record.stamp) update = true;
+        else if (!in->record.exists && installedAfterOnline) return upToDate();
         else if (!in->record.exists || r == nullptr || r->state != 1) { s.status = "Installed"; return s; }
     } else if (r != nullptr && r->state == 1 && r->version.isNotEmpty() && in->version.isNotEmpty() && newer(r->version, in->version)) update = true;
     else if (it.source == "url" && it.version.isNotEmpty() && in->version.isNotEmpty() && newer(it.version, in->version)) update = true;
-    else if (in->version.isEmpty()) { s.status = "Installed"; return s; }
+    else if (in->version.isEmpty()) { if (installedAfterOnline) return upToDate(); s.status = "Installed"; return s; }
 
     if (update) { s.dot = true; s.statusColour = p.redText; s.needed = true; s.status = "Update"; return s; }
     s.status = "Up to date"; s.statusColour = p.green; s.check = true;
