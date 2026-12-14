@@ -77,7 +77,7 @@ jobs:
   macos:
     name: macOS (Apple Silicon + Intel)
     needs: checks
-    runs-on: macos-15-intel
+    runs-on: macos-15   # Apple Silicon; builds the universal app (arm64 + x86_64). GitHub often had no free Intel runner.
     steps:
       - uses: actions/checkout@v4
       - uses: actions/checkout@v4
