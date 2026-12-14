@@ -71,6 +71,7 @@ int main(int argc, char** argv) {
     inst["ahh"] = { true, "1.3.5", { "vst3", "au" }, {} };
     inst["alfred"] = { true, "1.3.5", { "vst3" }, {} };
     inst["olaaf"] = { true, "0.9.1", {}, {} };
+    inst["kilohearts"] = { true, {}, {}, {} };   // installed without Assembler, no version to compare: "Installed" (green)
     { InstalledInfo i; i.present = true; i.version = "r11"; i.record.exists = true; i.record.rev = 11; inst["reaperkeys"] = i; }
 
     const auto run = [&](const juce::String& name, int w, int h, MainComponent::Mode m, MainComponent::Scope sc,
