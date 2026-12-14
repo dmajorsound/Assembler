@@ -32,6 +32,12 @@ static bool onWindows() {
 #endif
 }
 
+// where the VST3 rescan is in REAPER (Bernd: "preferences / options")
+static juce::String rescanPath() {
+    return onWindows() ? "In REAPER: *Options, Preferences*, then *Plug-ins, VST*, and click *Re-scan*."
+                       : "In REAPER: *REAPER, Settings* (or *Preferences*), then *Plug-ins, VST*, and click *Re-scan*.";
+}
+
 // text with *bold* parts, wrapped; returns the height. g == nullptr only measures.
 static float para(juce::Graphics* g, const juce::String& text, float size, juce::Colour c, float x, float y, float w, bool boldAll = false) {
     const auto& L = Look::get();
@@ -160,6 +166,7 @@ void MainComponent::applyLook() {
 }
 
 void MainComponent::resized() {
+    if (noteLayer != nullptr) noteLayer->setBounds(getLocalBounds());
     if (!testMode && getWidth() >= kMinW) { settings().setValue("win.w", getWidth()); settings().setValue("win.h", getHeight()); settings().saveIfNeeded(); }
     relayout();
 }
@@ -1199,6 +1206,7 @@ void MainComponent::sideContent(juce::Graphics* g) {
             if (it->isFiles() || it->installType == "dylib" || it->installType == "dll") rea = true;
             if (it->isPlugin()) scan = true;
         }
+        if (scan) rea = true;   // new plug-ins: REAPER finds them when it starts again
         const auto step = [&](const juce::String& key, int number, const juce::String& title, const juce::String& detail, bool done) {
             const float th = para(nullptr, title, 13.0f, p.ink, 0, 0, (float)(pw - 32));
             const float dh = detail.isEmpty() ? 0.0f : para(nullptr, detail, 12.0f, p.sub, 0, 0, (float)(pw - 32));
@@ -1288,8 +1296,8 @@ void MainComponent::sideContent(juce::Graphics* g) {
         if (rea || scan) {
             groupHead(nullptr, "In your DAW");
             int num = 1;
-            if (rea) step("rea", num++, "Restart REAPER", runUninstall ? "So it stops loading what you removed." : "So it loads your new settings, extensions and shortcuts.", doneKeys.count("rea") && doneKeys.at("rea"));
-            if (scan) step("scan", num++, "Rescan plug-ins in your DAW", runUninstall ? "The removed plug-ins disappear from your list." : "In REAPER: Preferences, Plug-ins, VST, Re-scan.", doneKeys.count("scan") && doneKeys.at("scan"));
+            if (rea) step("rea", num++, "Restart REAPER", runUninstall ? "So it stops loading what you removed." : "To apply the changes.", doneKeys.count("rea") && doneKeys.at("rea"));
+            if (scan) step("scan", num++, runUninstall ? "Rescan plug-ins in your DAW" : "Plug-ins missing? Do a VST3 rescan", runUninstall ? "The removed plug-ins disappear from your list." : rescanPath(), doneKeys.count("scan") && doneKeys.at("scan"));
         }
         if (guided.empty() && packs.empty() && !rea && !scan) cy += (int)para(g, "Nothing left to do.", 12.5f, p.sub, (float)px, (float)cy + 12, (float)pw) + 12;
     } else {
@@ -1315,6 +1323,169 @@ void MainComponent::sideContent(juce::Graphics* g) {
             g->fillRoundedRectangle((float)sideList.getRight() - 6, yy2 + 3, 4, hh - 6, 2);
         }
     }
+}
+
+// ---- the "Almost done" note after a run ---------------------------------------------------------------------------------
+
+// the layer that carries the note: over everything, takes the mouse and the keys until "OK, I will"
+struct NoteLayer final : juce::Component {
+    explicit NoteLayer(MainComponent& o) : m(o) { setWantsKeyboardFocus(true); }
+    void paint(juce::Graphics& g) override { m.paintNote(&g); }
+    void mouseMove(const juce::MouseEvent& e) override {
+        const bool hv = m.noteBtn.contains(e.getPosition());
+        setMouseCursor(hv ? juce::MouseCursor::PointingHandCursor : juce::MouseCursor::NormalCursor);
+        if (hv != m.noteHover) { m.noteHover = hv; repaint(); }
+    }
+    void mouseExit(const juce::MouseEvent&) override { if (m.noteHover) { m.noteHover = false; repaint(); } }
+    void mouseUp(const juce::MouseEvent& e) override { if (e.mouseWasClicked() && m.noteBtn.contains(e.getPosition())) m.closeNote(); }
+    void mouseWheelMove(const juce::MouseEvent&, const juce::MouseWheelDetails&) override {}
+    bool keyPressed(const juce::KeyPress& k) override {
+        if (k == juce::KeyPress::returnKey || k == juce::KeyPress::escapeKey) m.closeNote();
+        return true;
+    }
+    MainComponent& m;
+};
+
+void MainComponent::closeNote() {
+    noteGroups.clear();
+    noteHover = false;
+    if (noteLayer != nullptr) noteLayer->setVisible(false);
+    repaint();
+}
+
+void MainComponent::buildAfterNote() {
+    noteGroups.clear();
+    bool restart = false, scanPlugins = false;
+    for (auto& id : runQueue) {
+        const auto f = runStatus.find(id);
+        const ItemDef* it = snap.item(id);
+        if (f == runStatus.end() || f->second.phase != ItemStatus::done || it == nullptr) continue;
+        if (const Guide* gd = guideFor(id)) noteGroups.push_back({ id, gd->title, gd->steps });
+        if (it->isFiles() || it->installType == "dylib" || it->installType == "dll") restart = true;
+        if (it->isPlugin()) scanPlugins = true;
+    }
+    if (restart || scanPlugins) {
+        NoteGroup r { {}, "In REAPER", {} };
+        r.steps.push_back({ "Restart *REAPER* to apply the changes", "Quit REAPER and open it again." });
+        if (scanPlugins)
+            r.steps.push_back({ "Can't find the new plug-ins after the restart?", "Do a VST3 rescan. " + rescanPath() });
+        noteGroups.push_back(r);
+    }
+    noteHover = false;
+    if (noteGroups.empty()) return;
+    if (noteLayer == nullptr) { noteLayer = std::make_unique<NoteLayer>(*this); addChildComponent(*noteLayer); }
+    noteLayer->setBounds(getLocalBounds());
+    noteLayer->setVisible(true);
+    noteLayer->toFront(true);
+    noteLayer->repaint();
+}
+
+// one column for a short note, two side by side when it has more than two groups (a first install of everything)
+static int noteWidth(int groups, int winW) { return juce::jmin(groups > 2 ? 880 : 540, winW - 80); }
+
+juce::Rectangle<int> MainComponent::noteRect() const {
+    const int w = noteWidth((int)noteGroups.size(), getWidth());
+    const int h = juce::jmin((int)const_cast<MainComponent*>(this)->paintNote(nullptr), getHeight() - 40);
+    return { (getWidth() - w) / 2, (getHeight() - h) / 2, w, h };
+}
+
+float MainComponent::paintNote(juce::Graphics* g) {
+    const auto& L = Look::get();
+    const auto& p = L.pal();
+    const int w = noteWidth((int)noteGroups.size(), getWidth());
+    const int pad = 32, tw = w - 2 * pad, gap = 36;
+    const int cols = noteGroups.size() > 2 ? 2 : 1;
+    const int cw = cols == 2 ? (tw - gap) / 2 : tw;
+    juce::Rectangle<int> r;
+    if (g != nullptr) {
+        r = noteRect();
+        // the window behind goes quiet, the note is a white card like the rest of Assembler
+        g->setColour(juce::Colours::black.withAlpha(L.isDark() ? 0.55f : 0.28f));
+        g->fillAll();
+        juce::DropShadow(juce::Colours::black.withAlpha(0.22f), 28, { 0, 8 }).drawForRectangle(*g, r);
+        g->setColour(p.bg);
+        g->fillRoundedRectangle(r.toFloat(), 14.0f);
+        g->setColour(p.line);
+        g->drawRoundedRectangle(r.toFloat().reduced(0.5f), 14.0f, 1.0f);
+    }
+    const int x = r.getX() + pad;
+    int y = r.getY() + 28;
+    // head: Assembler's icon, the title, one line below
+    if (g != nullptr) {
+        if (L.appIcon() != nullptr) L.appIcon()->drawWithin(*g, { (float)x, (float)y, 40, 40 }, juce::RectanglePlacement::centred, 1.0f);
+        g->setColour(p.ink); g->setFont(L.sans(20.0f, 700));
+        g->drawText("Almost done", x + 54, y - 1, tw - 54, 24, juce::Justification::centredLeft, true);
+        g->setColour(p.sub); g->setFont(L.sans(13.0f));
+        g->drawText("Please do these steps now. Assembler can't do them for you.", x + 54, y + 22, tw - 54, 18, juce::Justification::centredLeft, true);
+    }
+    y += 40 + 12;
+
+    // one group: a line, the app's icon and name, the numbered steps; returns its height
+    const auto group = [&](const NoteGroup& gr, int gx, int gy, bool draw) {
+        int yy = gy + 12;
+        if (draw) { g->setColour(p.line); g->fillRect(gx, yy, cw, 1); }
+        yy += 14;
+        if (draw) {
+            const juce::Rectangle<float> t((float)gx, (float)yy, 22, 22);
+            const ItemDef* it = snap.item(gr.id.isNotEmpty() ? gr.id : juce::String("reaper"));
+            if (it != nullptr) paintThumb(*g, *it, t, 6.0f);
+            else { g->setColour(p.line); g->fillRoundedRectangle(t, 6.0f); drawBoxGlyph(*g, t, p.sub); }
+            g->setColour(p.ink); g->setFont(L.sans(13.5f, 700));
+            g->drawText(gr.title, gx + 32, yy, cw - 32, 22, juce::Justification::centredLeft, true);
+        }
+        yy += 28;
+        int num = 1;
+        for (auto& st : gr.steps) {
+            const float th = para(nullptr, st.first, 13.5f, p.ink, 0, 0, (float)(cw - 32));
+            const float dh = st.second.isEmpty() ? 0.0f : para(nullptr, st.second, 12.5f, p.sub, 0, 0, (float)(cw - 32));
+            if (draw) {
+                const juce::Rectangle<float> c((float)gx, (float)yy + 2, 22, 22);
+                g->setColour(p.accent); g->drawEllipse(c.reduced(0.75f), 1.5f);
+                g->setFont(L.sans(12.0f, 700)); g->drawText(juce::String(num), c, juce::Justification::centred, false);
+                para(g, st.first, 13.5f, p.ink, (float)gx + 32, (float)yy + 3, (float)(cw - 32));
+                if (dh > 0) para(g, st.second, 12.5f, p.sub, (float)gx + 32, (float)yy + 5 + th, (float)(cw - 32));
+            }
+            yy += juce::jmax(24, (int)(th + dh) + 4) + 10;
+            num++;
+        }
+        return yy - gy;
+    };
+
+    // two columns: the split that keeps the taller column as short as possible
+    const int n = (int)noteGroups.size();
+    std::vector<int> hs;
+    for (auto& gr : noteGroups) hs.push_back(group(gr, 0, 0, false));
+    int split = n;
+    if (cols == 2) {
+        int best = 1 << 30;
+        for (int k = 1; k < n; k++) {
+            int a = 0, b = 0;
+            for (int i = 0; i < n; i++) (i < k ? a : b) += hs[(size_t)i];
+            if (juce::jmax(a, b) < best) { best = juce::jmax(a, b); split = k; }
+        }
+    }
+    int colH[2] = { 0, 0 };
+    for (int i = 0; i < n; i++) {
+        const int col = i < split ? 0 : 1;
+        if (g != nullptr) group(noteGroups[(size_t)i], x + col * (cw + gap), y + colH[col], true);
+        colH[col] += hs[(size_t)i];
+    }
+    y += juce::jmax(colH[0], colH[1]);
+
+    // the button, right, in dmajorsound blue
+    y += 14;
+    const juce::String lbl = "OK, I will";
+    const int bw = (int)textW(L.sans(13.0f, 700), lbl) + 48;
+    if (g != nullptr) {
+        noteBtn = { r.getRight() - pad - bw, y, bw, 38 };
+        const auto b = noteBtn.toFloat();
+        g->setColour(noteHover ? p.accent.darker(0.12f) : p.accent);
+        g->fillRoundedRectangle(b, 9.0f);
+        g->setColour(juce::Colours::white); g->setFont(L.sans(13.0f, 700));
+        g->drawText(lbl, noteBtn, juce::Justification::centred, false);
+    }
+    y += 38 + 26;
+    return (float)(y - r.getY());
 }
 
 // ---- mouse and keys ----------------------------------------------------------------------------------------------------------
@@ -1687,30 +1858,8 @@ void MainComponent::runFinished() {
     mode = bad > 0 || !afterStuff ? finished : after;
     logHandled = false; savedLog = juce::File();
     logBlinks = mode == finished && seriousFailures() > 0 ? 8 : 0;   // about 6 seconds, then the box stays still
-    if (mode == after && !runUninstall) {
-        // what the students still have to do by hand: big and with a warning sign, the list on the side is easy to overlook
-        juce::StringArray todo;
-        bool restart = false, scanPlugins = false;
-        for (auto& id : runQueue) {
-            const auto f = runStatus.find(id);
-            const ItemDef* it = snap.item(id);
-            if (f == runStatus.end() || f->second.phase != ItemStatus::done || it == nullptr) continue;
-            if (const Guide* gd = guideFor(id)) {
-                todo.add(gd->title + ":");
-                for (auto& st : gd->steps) todo.add("   - " + st.first.removeCharacters("*") + ". " + st.second);
-            }
-            if (it->isFiles() || it->installType == "dylib" || it->installType == "dll") restart = true;
-            if (it->isPlugin()) scanPlugins = true;
-        }
-        if (restart) todo.add("Restart REAPER, so it loads your new settings, extensions and shortcuts.");
-        if (scanPlugins) todo.add("Rescan plug-ins in your DAW (REAPER: Preferences, Plug-ins, VST, Re-scan).");
-        if (!todo.isEmpty())
-            juce::AlertWindow::showAsync(juce::MessageBoxOptions()
-                .withIconType(juce::MessageBoxIconType::WarningIcon)
-                .withTitle("Almost done. Please do this now")
-                .withMessage("Assembler can't do these steps for you:\n\n" + todo.joinIntoString("\n"))
-                .withButton("OK, I will", 1).withAssociatedComponent(this), nullptr);
-    }
+    // what the students still have to do by hand: a note over the window, the list on the side is easy to overlook
+    if (mode == after && !runUninstall) buildAfterNote();
     sideScrollY = 0;
     detect();
     juce::WeakReference<MainComponent> weak(this);
