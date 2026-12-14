@@ -931,8 +931,8 @@ void MainComponent::sideContent(juce::Graphics* g) {
                          lead = n ? "Download about " + juce::String(mb()) + " MB" + kDot + "needs internet" : juce::String("Nothing to do right now."); }
     else if (mode == running) { ttl = "Step " + juce::String(currentQueueIndex() + 1) + " of " + juce::String((int)runQueue.size());
                                 lead = "Please keep Assembler open. You can watch what happens here."; }
-    else if (mode == after) { ttl = runUninstall ? "Removed. One thing is left." : "Installed. A few things are left.";
-                              lead = runUninstall ? "Do this so your DAW forgets what you removed." : "Do these in order. Assembler ticks what it can see itself."; }
+    else if (mode == after) { ttl = runUninstall ? "Removed. Please restart REAPER." : "Installed. A few things are left.";
+                              lead = runUninstall ? "REAPER keeps using what you removed until it starts again." : "Please do these steps in this order."; }
     else { ttl = failed ? "Some steps didn't work" : runUninstall ? "All removed" : "All done";
            lead = failed ? (seriousFailures() ? juce::String("Assembler wrote down every step in a log. Send it to support, so we can see what went wrong.")
                                               : juce::String("Next to each item it says what to do. If it still doesn't work, send the log to support."))
@@ -990,7 +990,7 @@ void MainComponent::sideContent(juce::Graphics* g) {
     const juce::String hintText = !n && choosing ? juce::String()
         : choosing ? (rm ? "Quit your DAW first. Assembler asks once more before it removes anything."
                          : "Quit your DAW first. Assembler installs one item after the other and tells you what to do.")
-        : mode == after ? "Click a step when you have done it. You can close Assembler and come back later." : juce::String();
+        : mode == after ? "You can close Assembler and come back to these steps later." : juce::String();
     const bool hasHint = choosing || mode == after;
     const int hintH = hasHint ? juce::jmax(32, (int)para(nullptr, hintText, 12.0f, p.sub, 0, 0, (float)pw)) : 0;
     int bh = 10 + 12 + 38 + 14;
@@ -1231,7 +1231,8 @@ void MainComponent::sideContent(juce::Graphics* g) {
             const float th = para(nullptr, title, 13.0f, p.ink, 0, 0, (float)(pw - 32));
             const float dh = detail.isEmpty() ? 0.0f : para(nullptr, detail, 12.0f, p.sub, 0, 0, (float)(pw - 32));
             const int h = juce::jmax(22, (int)(th + dh)) + 10;
-            if (g == nullptr) { add({ px, cy, pw, h }, stepBtn, (int)stepKeys.size(), 2); stepKeys.push_back(key); }
+            // (only a list to read: a click doesn't tick a step, Bernd 2026-12-14)
+            if (g == nullptr) stepKeys.push_back(key);
             else {
                 const juce::Rectangle<float> c((float)px, (float)cy + 5, 22, 22);
                 if (done) { g->setColour(p.green); g->fillEllipse(c); drawCheck(*g, c.reduced(5.5f), juce::Colours::white, 1.8f); }
@@ -1314,10 +1315,10 @@ void MainComponent::sideContent(juce::Graphics* g) {
             cy += 30 + 4;
         }
         if (rea || scan) {
-            groupHead(nullptr, "In your DAW");
+            groupHead(snap.item("reaper"), "In REAPER");
             int num = 1;
-            if (rea) step("rea", num++, "Restart REAPER", runUninstall ? "So it stops loading what you removed." : "To apply the changes.", doneKeys.count("rea") && doneKeys.at("rea"));
-            if (scan) step("scan", num++, runUninstall ? "Rescan plug-ins in your DAW" : "Plug-ins missing? Do a VST3 rescan", runUninstall ? "The removed plug-ins disappear from your list." : rescanPath(), doneKeys.count("scan") && doneKeys.at("scan"));
+            if (rea) step("rea", num++, "Restart REAPER", runUninstall ? "Quit REAPER and open it again." : "To apply the changes.", doneKeys.count("rea") && doneKeys.at("rea"));
+            if (scan) step("scan", num++, runUninstall ? "Removed plug-ins still in the list? Do a VST3 rescan" : "Plug-ins missing? Do a VST3 rescan", rescanPath(), doneKeys.count("scan") && doneKeys.at("scan"));
         }
         if (guided.empty() && packs.empty() && !rea && !scan) cy += (int)para(g, "Nothing left to do.", 12.5f, p.sub, (float)px, (float)cy + 12, (float)pw) + 12;
     } else {
@@ -1380,15 +1381,21 @@ void MainComponent::buildAfterNote() {
         const auto f = runStatus.find(id);
         const ItemDef* it = snap.item(id);
         if (f == runStatus.end() || f->second.phase != ItemStatus::done || it == nullptr) continue;
-        if (const Guide* gd = guideFor(id)) noteGroups.push_back({ id, gd->title, gd->steps });
+        if (const Guide* gd = guideFor(id); gd != nullptr && !runUninstall) noteGroups.push_back({ id, gd->title, gd->steps });
         if (it->isFiles() || it->installType == "dylib" || it->installType == "dll") restart = true;
         if (it->isPlugin()) scanPlugins = true;
     }
     if (restart || scanPlugins) {
         NoteGroup r { {}, "In REAPER", {} };
-        r.steps.push_back({ "Restart *REAPER* to apply the changes", "Quit REAPER and open it again." });
-        if (scanPlugins)
-            r.steps.push_back({ "Can't find the new plug-ins after the restart?", "Do a VST3 rescan. " + rescanPath() });
+        if (runUninstall) {
+            r.steps.push_back({ "Restart *REAPER*", "Quit REAPER and open it again, so it stops using what you removed." });
+            if (scanPlugins)
+                r.steps.push_back({ "Removed plug-ins still in the list after the restart?", "Do a VST3 rescan. " + rescanPath() });
+        } else {
+            r.steps.push_back({ "Restart *REAPER* to apply the changes", "Quit REAPER and open it again." });
+            if (scanPlugins)
+                r.steps.push_back({ "Can't find the new plug-ins after the restart?", "Do a VST3 rescan. " + rescanPath() });
+        }
         noteGroups.push_back(r);
     }
     noteHover = false;
@@ -1882,7 +1889,7 @@ void MainComponent::runFinished() {
     logHandled = false; savedLog = juce::File();
     logBlinks = mode == finished && seriousFailures() > 0 ? 8 : 0;   // about 6 seconds, then the box stays still
     // what the students still have to do by hand: a note over the window, the list on the side is easy to overlook
-    if (mode == after && !runUninstall) buildAfterNote();
+    if (mode == after) buildAfterNote();
     sideScrollY = 0;
     detect();
     juce::WeakReference<MainComponent> weak(this);
