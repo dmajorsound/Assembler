@@ -922,7 +922,8 @@ void MainComponent::sideContent(juce::Graphics* g) {
     else if (mode == after) { ttl = runUninstall ? "Removed. One thing is left." : "Installed. A few things are left.";
                               lead = runUninstall ? "Do this so your DAW forgets what you removed." : "Do these in order. Assembler ticks what it can see itself."; }
     else { ttl = failed ? "Some steps didn't work" : runUninstall ? "All removed" : "All done";
-           lead = failed ? "Assembler wrote down every step in a log. Send it to support, so we can see what went wrong."
+           lead = failed ? (seriousFailures() ? juce::String("Assembler wrote down every step in a log. Send it to support, so we can see what went wrong.")
+                                              : juce::String("Next to each item it says what to do. If it still doesn't work, send the log to support."))
                          : runUninstall ? "Everything you picked was removed from this computer." : "Everything you picked is installed. Open your DAW and have fun."; }
 
     int y = sr.getY();
@@ -964,8 +965,9 @@ void MainComponent::sideContent(juce::Graphics* g) {
         y += (int)para(g, ttl, 17.0f, p.ink, (float)px, (float)y, (float)(pw - uw - 8), true) + 3;
     } else y += (int)para(g, ttl, 17.0f, p.ink, (float)px, (float)y, (float)pw, true) + 3;
     y += (int)para(g, lead, 12.5f, p.sub, (float)px, (float)y, (float)pw) + 12;
-    // after errors: the log box, right under the title (it blinks until the log is saved or sent)
+    // after errors: the log box, right under the title. Red, and blinking a few times, only for serious problems
     const bool logBox = mode == finished && failed > 0;
+    const bool serious = logBox && seriousFailures() > 0;
     const juce::String logText = savedLog.existsAsFile() ? "Saved: " + savedLog.getFileName() : "To " + juce::String(kSupport);
     const int logBoxY = y, logBoxH = 14 + 18 + 18 + 10 + 34 + 14;
     if (logBox) y += logBoxH + 12;
@@ -1065,14 +1067,13 @@ void MainComponent::sideContent(juce::Graphics* g) {
     };
     if (logBox) {
         const juce::Rectangle<float> box((float)px, (float)logBoxY, (float)pw, (float)logBoxH);
-        const bool lit = !logHandled && blinkOn;
+        const bool red = serious && !logHandled, lit = !red || logBlinks <= 0 || blinkOn;
         if (g != nullptr) {
-            g->setColour(p.red.withAlpha(logHandled ? 0.05f : L.isDark() ? 0.16f : 0.08f));
-            g->fillRoundedRectangle(box, 9.0f);
-            g->setColour(logHandled ? p.line : p.redText.withAlpha(lit ? 1.0f : 0.35f));
-            g->drawRoundedRectangle(box.reduced(0.75f), 9.0f, logHandled ? 1.2f : 1.8f);
+            if (red) { g->setColour(p.red.withAlpha(L.isDark() ? 0.16f : 0.08f)); g->fillRoundedRectangle(box, 9.0f); }
+            g->setColour(red ? p.redText.withAlpha(lit ? 1.0f : 0.35f) : p.line);
+            g->drawRoundedRectangle(box.reduced(0.75f), 9.0f, red ? 1.8f : 1.2f);
             const float dy = (float)logBoxY + 14 + 5;
-            if (!logHandled) { g->setColour(p.red.withAlpha(lit ? 1.0f : 0.25f)); g->fillEllipse((float)px + 14, dy, 9, 9); }
+            if (!logHandled) { g->setColour((red ? p.red : p.sub).withAlpha(lit ? 1.0f : 0.25f)); g->fillEllipse((float)px + 14, dy, 9, 9); }
             else drawCheck(*g, { (float)px + 13, dy - 1, 12, 11 }, p.green, 1.6f);
             g->setColour(p.ink);
             g->setFont(L.sans(13.5f, 700));
@@ -1086,7 +1087,7 @@ void MainComponent::sideContent(juce::Graphics* g) {
             add(r, k, 0);
             if (g == nullptr) return;
             const bool hov = hoverKind == k;
-            if (solid) { g->setColour(p.redText.withMultipliedAlpha(hov ? 0.88f : 1.0f)); g->fillRoundedRectangle(r.toFloat(), 8.0f); g->setColour(juce::Colours::white); }
+            if (solid) { g->setColour((serious ? p.redText : p.accent).withMultipliedAlpha(hov ? 0.88f : 1.0f)); g->fillRoundedRectangle(r.toFloat(), 8.0f); g->setColour(juce::Colours::white); }
             else { g->setColour(p.bg); g->fillRoundedRectangle(r.toFloat(), 8.0f); g->setColour(p.line); g->drawRoundedRectangle(r.toFloat().reduced(0.6f), 8.0f, 1.2f);
                    g->setColour(p.ink.withMultipliedAlpha(hov ? 0.8f : 1.0f)); }
             g->setFont(L.sans(13.0f, 700));
@@ -1698,6 +1699,7 @@ void MainComponent::runFinished() {
     }
     mode = bad > 0 || !afterStuff ? finished : after;
     logHandled = false; savedLog = juce::File();
+    logBlinks = mode == finished && seriousFailures() > 0 ? 8 : 0;   // about 6 seconds, then the box stays still
     if (mode == after && !runUninstall) {
         // what the students still have to do by hand: big and with a warning sign, the list on the side is easy to overlook
         juce::StringArray todo;
@@ -1730,6 +1732,20 @@ void MainComponent::runFinished() {
 }
 
 // ---- the log after errors ---------------------------------------------------------------------------------------------
+
+int MainComponent::seriousFailures() const {
+    // what a student fixes alone (Assembler already says how): no internet, a broken download, REAPER still open,
+    // admin rights, removing an app in Windows Settings. Everything else is a case for support.
+    int n = 0;
+    for (auto& [id, st] : runStatus) {
+        if (st.phase != ItemStatus::failed) continue;
+        const auto& w = st.note;
+        const bool own = w.startsWithIgnoreCase("Download failed") || w.containsIgnoreCase("try again")
+                      || w.containsIgnoreCase("Windows Settings") || w.containsIgnoreCase("administrator rights");
+        if (!own) n++;
+    }
+    return n;
+}
 
 juce::File MainComponent::logCopyName() const {
     return juce::File::getSpecialLocation(juce::File::userDesktopDirectory)
@@ -1815,6 +1831,7 @@ void MainComponent::mailLogToSupport() {
 void MainComponent::timerCallback() {
     if (++blinkTicks >= 7) {
         blinkTicks = 0; blinkOn = !blinkOn;
+        if (logBlinks > 0 && --logBlinks == 0) blinkOn = true;
         if ((self && self->state() == SelfUpdate::newerOut) || (mode == finished && !logHandled)) repaint();
     }
     const bool selfBusy = self && (self->state() == SelfUpdate::downloading || self->state() == SelfUpdate::installing);

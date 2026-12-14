@@ -106,6 +106,10 @@ int main(int argc, char** argv) {
         std::map<juce::String, ItemStatus> fs = ds;
         fs["tdrnova"] = { ItemStatus::failed, 0.0, "The setup stopped with an error (5)" };
         run("failed", 1160, 732, M::finished, M::selScope, fs, { "reaper", "soundly", "kilohearts", "tdrnova", "reaperkeys", "reaperconfig" }, false, {}, {}, dark);
+        // a problem the student fixes alone: a calm log box, no red, no blinking
+        std::map<juce::String, ItemStatus> ms = ds;
+        ms["tdrnova"] = { ItemStatus::failed, 0.0, "Download failed: no internet connection" };
+        run("failed_minor", 1160, 732, M::finished, M::selScope, ms, { "reaper", "soundly", "kilohearts", "tdrnova", "reaperkeys", "reaperconfig" }, false, {}, {}, dark);
         // the log box: blink off, and after the log was saved
         for (int k = 0; k < 2; k++) {
             Look::get().setMode(dark ? Look::dark : Look::light);
