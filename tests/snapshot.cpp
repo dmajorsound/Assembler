@@ -91,6 +91,22 @@ int main(int argc, char** argv) {
         // a few cards picked by hand (the "Untick all" link), and nothing picked at all (a made-up id unticks the rest)
         run("pick_some", 1160, 732, M::picking, M::selScope, {}, {}, false, {}, { "reaper", "alfred" }, dark);
         run("pick_none", 1160, 732, M::picking, M::selScope, {}, {}, false, {}, { "-" }, dark);
+        // Bernd's message while nothing is left to update: no green bar; the shortcuts button says "Reinstall shortcuts"
+        {
+            Look::get().setMode(dark ? Look::dark : Look::light);
+            Catalog::Snapshot u = s;
+            u.manifest.message = { true, "New Reaper Shortcuts are available! please update", "", "", "6" };
+            auto ui = inst;
+            { InstalledInfo i; i.present = true; i.version = "r12"; i.record.exists = true; i.record.rev = 12; ui["reaperkeys"] = i; }
+            { InstalledInfo i; i.present = true; i.version = "r3"; i.record.exists = true; i.record.rev = 3; ui["reaperconfig"] = i; }
+            std::vector<ItemDef> keep;
+            for (auto& d : u.manifest.items) if (d.isFiles()) keep.push_back(d);
+            u.manifest.items = keep;
+            MainComponent c(true);
+            c.setSize(1160, 732);
+            c.setTestState(u, ui, M::picking, M::selScope, {}, {}, false, {}, {});
+            shot(c, dir.getChildFile(juce::String("uptodate") + (dark ? "_dark" : "_light") + ".png"), 1.0f);
+        }
         run("search", 1160, 732, M::picking, M::selScope, {}, {}, false, "eq", {}, dark);
         run("remove", 1160, 732, M::picking, M::rmScope, {}, {}, false, {}, { "ahh", "alfred" }, dark);
         run("confirm", 1160, 732, M::confirm, M::rmScope, {}, {}, true, {}, { "ahh", "alfred" }, dark);

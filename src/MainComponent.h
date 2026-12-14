@@ -71,6 +71,9 @@ private:
 
     struct RowState { juce::String top, here, status; juce::Colour statusColour; bool dot = false, check = false, selectable = false, needed = false; };
     RowState rowState(const ItemDef& it) const;
+    int updatesWaiting() const;
+    juce::String messageKey() const;
+    bool messageHidden() const;
     const Remote* remoteOf(const ItemDef& it) const;
     bool isInstalled(const ItemDef& it) const;
     bool eligible(const ItemDef& it) const;
