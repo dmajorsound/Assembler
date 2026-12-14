@@ -113,6 +113,8 @@ MainComponent::MainComponent(bool off) : offline(off) {
     for (auto& x : juce::StringArray::fromTokens(f, ",", "")) if (x.isNotEmpty()) formats.insert(x);
     extrasOn["backup"] = settings().getBoolValue("extra.backup", true);
     extrasOn["keepkeys"] = settings().getBoolValue("extra.keepkeys", true);
+    if (!offline)
+        for (auto& x : juce::StringArray::fromTokens(settings().getValue("picks.off", ""), ",", "")) if (x.isNotEmpty()) leftOut.insert(x);
 
     searchBox.setMultiLine(false);
     searchBox.setReturnKeyStartsNewLine(false);
@@ -210,8 +212,20 @@ void MainComponent::recomputeDefaults() {
         const auto& it = snap.manifest.items[(size_t)i];
         if (touched.count(it.id)) continue;
         const auto s = rowState(it);
-        ticked[it.id] = s.selectable && s.needed && it.preselect;
+        ticked[it.id] = s.selectable && s.needed && it.preselect && !leftOut.count(it.id);
     }
+}
+
+// what the user unticks by hand is remembered (settings "picks.off"), so it stays unticked after a restart too;
+// ticking it again - by hand, with "Update all", "Install all" or Bernd's "Update" - forgets it
+void MainComponent::rememberPick(const juce::String& id, bool on) {
+    if (on == !leftOut.count(id)) return;
+    if (on) leftOut.erase(id); else leftOut.insert(id);
+    if (testMode || offline) return;
+    juce::StringArray all;
+    for (auto& x : leftOut) all.add(x);
+    settings().setValue("picks.off", all.joinIntoString(","));
+    settings().saveIfNeeded();
 }
 
 // ---- what is shown ---------------------------------------------------------------------------------------------------
@@ -1317,9 +1331,9 @@ bool MainComponent::keyPressed(const juce::KeyPress& k) {
 void MainComponent::setScope(Scope s) {
     scope = s;
     if (s == updScope) {
-        for (auto i : allItems()) { const auto& it = snap.manifest.items[(size_t)i]; const auto st = rowState(it); ticked[it.id] = st.selectable && st.needed && isInstalled(it); touched.insert(it.id); }
+        for (auto i : allItems()) { const auto& it = snap.manifest.items[(size_t)i]; const auto st = rowState(it); ticked[it.id] = st.selectable && st.needed && isInstalled(it); touched.insert(it.id); if (ticked[it.id]) rememberPick(it.id, true); }
     } else if (s == allScope) {
-        for (auto i : allItems()) { const auto& it = snap.manifest.items[(size_t)i]; const auto st = rowState(it); ticked[it.id] = st.selectable && st.needed; touched.insert(it.id); }
+        for (auto i : allItems()) { const auto& it = snap.manifest.items[(size_t)i]; const auto st = rowState(it); ticked[it.id] = st.selectable && st.needed; touched.insert(it.id); if (ticked[it.id]) rememberPick(it.id, true); }
     } else if (s == rmScope) rmTicked.clear();
     sideScrollY = 0;
     relayout();
@@ -1333,6 +1347,7 @@ void MainComponent::toggleCard(int index) {
     else {
         ticked[it.id] = !(ticked.count(it.id) && ticked[it.id]);
         touched.insert(it.id);
+        rememberPick(it.id, ticked[it.id]);
         scope = selScope;   // picking by hand: "Selected"
     }
     relayout();
@@ -1342,7 +1357,7 @@ void MainComponent::untickEverything() {
     if (mode != picking) return;
     if (scope == rmScope) rmTicked.clear();
     else {
-        for (auto i : allItems()) { const auto& it = snap.manifest.items[(size_t)i]; ticked[it.id] = false; touched.insert(it.id); }
+        for (auto i : allItems()) { const auto& it = snap.manifest.items[(size_t)i]; ticked[it.id] = false; touched.insert(it.id); if (eligible(it)) rememberPick(it.id, false); }
         scope = selScope;
     }
     relayout();
@@ -1454,7 +1469,7 @@ void MainComponent::mouseUp(const juce::MouseEvent& e) {
         case site: openUrl(kSchool); break;
         case barGo:
             if (barKind() == bernd) {
-                for (auto i : allItems()) { const auto& it = snap.manifest.items[(size_t)i]; const auto s = rowState(it); if (s.selectable && s.needed) { ticked[it.id] = true; touched.insert(it.id); } }
+                for (auto i : allItems()) { const auto& it = snap.manifest.items[(size_t)i]; const auto s = rowState(it); if (s.selectable && s.needed) { ticked[it.id] = true; touched.insert(it.id); rememberPick(it.id, true); } }
                 scope = selScope;
                 startRun(false);
             } else if (self) self->install();

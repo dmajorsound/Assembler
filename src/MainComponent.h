@@ -119,6 +119,8 @@ private:
     bool detecting = true;
     std::map<juce::String, bool> ticked, rmTicked;
     std::set<juce::String> touched;
+    std::set<juce::String> leftOut;              // what the user unticked by hand: stays unticked, also after a restart
+    void rememberPick(const juce::String& id, bool on);
     std::set<juce::String> formats;
     std::map<juce::String, bool> extrasOn;
     Mode mode = picking;
