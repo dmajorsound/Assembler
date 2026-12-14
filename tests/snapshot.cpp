@@ -103,6 +103,18 @@ int main(int argc, char** argv) {
         std::map<juce::String, ItemStatus> fs = ds;
         fs["tdrnova"] = { ItemStatus::failed, 0.0, "The setup stopped with an error (5)" };
         run("failed", 1160, 732, M::finished, M::selScope, fs, { "reaper", "soundly", "kilohearts", "tdrnova", "reaperkeys", "reaperconfig" }, false, {}, {}, dark);
+        // the log box: blink off, and after the log was saved
+        for (int k = 0; k < 2; k++) {
+            Look::get().setMode(dark ? Look::dark : Look::light);
+            MainComponent c(true);
+            c.setSize(1160, 732);
+            c.setTestState(s, inst, M::finished, M::selScope, fs, { "reaper", "soundly", "kilohearts", "tdrnova", "reaperkeys", "reaperconfig" }, false, {}, {});
+            const juce::File saved = dir.getChildFile("Assembler-log-2026-12-14-0930.txt");
+            if (k == 1) saved.replaceWithText("x");
+            c.setTestLog(false, k == 1, k == 1 ? saved : juce::File());
+            shot(c, dir.getChildFile(juce::String(k == 0 ? "failed_blinkoff" : "failed_saved") + (dark ? "_dark" : "_light") + ".png"), 1.0f);
+            saved.deleteFile();
+        }
     }
     Look::get().setMode(Look::system);
     std::printf("snapshots in %s\n", dir.getFullPathName().toRawUTF8());
