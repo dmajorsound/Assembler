@@ -334,8 +334,26 @@ MainComponent::BarKind MainComponent::barKind() const {
         const auto st = self->state();
         if (st == SelfUpdate::newerOut || st == SelfUpdate::downloading || st == SelfUpdate::installing || st == SelfUpdate::failed || st == SelfUpdate::downloaded) return selfBar;
     }
-    if (snap.manifest.message.show && !messageLater) return bernd;
+    if (snap.manifest.message.show && !messageLater && !messageHidden() && updatesWaiting() > 0) return bernd;
     return noBar;
+}
+
+// Bernd's message is about updates: it shows only while something is still to update on this computer
+int MainComponent::updatesWaiting() const {
+    int needed = 0;
+    for (auto i : allItems()) { const auto s = rowState(snap.manifest.items[(size_t)i]); if (s.selectable && s.needed) needed++; }
+    return needed;
+}
+
+// "Cancel" is remembered for this message; a new message (new id from the admin page) shows again
+juce::String MainComponent::messageKey() const {
+    const auto& m = snap.manifest.message;
+    return m.id.isNotEmpty() ? m.id : m.title;
+}
+
+bool MainComponent::messageHidden() const {
+    const juce::String k = messageKey();
+    return k.isNotEmpty() && settings().getValue("message.later", "") == k;
 }
 
 // ---- geometry --------------------------------------------------------------------------------------------------------
@@ -514,9 +532,7 @@ MainComponent::BarSpec MainComponent::barSpec() const {
     if (barKind() == bernd) {
         b.bold = snap.manifest.message.title;
         b.rest = " " + snap.manifest.message.body;
-        int needed = 0;
-        for (auto i : allItems()) { const auto s = rowState(snap.manifest.items[(size_t)i]); if (s.selectable && s.needed) needed++; }
-        b.go = needed > 0; b.goLabel = "Update"; b.later = true; b.notes = snap.manifest.message.notes.isNotEmpty();
+        b.go = updatesWaiting() > 0; b.goLabel = "Update"; b.later = true; b.notes = snap.manifest.message.notes.isNotEmpty();
         return b;
     }
     if (barKind() != selfBar || !self) return b;
@@ -680,7 +696,8 @@ void MainComponent::paintBar(juce::Graphics& g, juce::Rectangle<int> r) {
         } else if (h.kind == barLater) {
             g.setColour(hoverKind == barLater ? p.ink : p.sub);
             g.setFont(L.sans(13.0f, 600));
-            g.drawText("Later", hr, juce::Justification::centred, false);
+            // Bernd's message: Update or Cancel (a newer Assembler: Update or Later)
+            g.drawText(barKind() == bernd ? "Cancel" : "Later", hr, juce::Justification::centred, false);
         } else {
             g.setColour(hoverKind == barNotes ? p.ink : p.green);
             g.setFont(L.sans(13.0f, 600));
@@ -1028,7 +1045,10 @@ void MainComponent::sideContent(juce::Graphics* g) {
                     g->setColour(p.line); g->drawRoundedRectangle(r.toFloat().reduced(0.6f), 8.0f, 1.2f);
                     g->setColour(p.ink.withMultipliedAlpha(hoverKind == updKeys ? 0.8f : 1.0f));
                     g->setFont(L.sans(13.5f, 700));
-                    g->drawText("Update shortcuts now", r, juce::Justification::centred, false);
+                    // up to date: the button puts the same shortcuts in again, so it says so
+                    bool keysNew = false;
+                    for (auto i : shortcutItems()) keysNew = keysNew || rowState(snap.manifest.items[(size_t)i]).needed;
+                    g->drawText(keysNew ? "Update shortcuts now" : "Reinstall shortcuts", r, juce::Justification::centred, false);
                 }
                 yy += 34;
             }
@@ -1681,7 +1701,11 @@ void MainComponent::mouseUp(const juce::MouseEvent& e) {
             } else if (self) self->install();
             break;
         case barLater:
-            if (barKind() == bernd) messageLater = true; else selfLater = true;
+            if (barKind() == bernd) {
+                messageLater = true;
+                settings().setValue("message.later", messageKey());
+                settings().saveIfNeeded();
+            } else selfLater = true;
             relayout();
             break;
         case barNotes:
@@ -1803,10 +1827,9 @@ void MainComponent::startRun(bool uninstall) {
     if (testMode || runner.isRunning()) return;
     Plan pl = makePlan(uninstall);
     if (pl.items.empty()) return;
-    bool configFiles = false;
-    for (auto& it : pl.items) configFiles = configFiles || (it.item.isFiles() && !uninstall);
-    if (pl.backup || configFiles) {
-        // the student says where the backups go (the folder used last time is offered first)
+    if (pl.backup) {
+        // the student asked for a backup (or is removing things): they say where it goes (the folder used last time is
+        // offered first). Without "Back up my REAPER settings first" ticked there is no backup and no question.
         const juce::File last(settings().getValue("backup.dir", ""));
         const juce::File docs = juce::File::getSpecialLocation(juce::File::userDocumentsDirectory);
         const juce::File start = last.isDirectory() ? last : docs;
