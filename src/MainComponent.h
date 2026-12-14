@@ -36,6 +36,7 @@ public:
     void setTestState(const Catalog::Snapshot& s, const std::map<juce::String, InstalledInfo>& inst, Mode m, Scope sc,
                       const std::map<juce::String, ItemStatus>& run, const std::vector<juce::String>& queue, bool uninstall,
                       const juce::String& query, const std::set<juce::String>& ticks);
+    void setTestNote() { buildAfterNote(); repaint(); }   // the "Almost done" note after a run
     void setTestLog(bool blink, bool handled, const juce::File& saved) { blinkOn = blink; logHandled = handled; savedLog = saved; logBlinks = seriousFailures() ? 8 : 0; repaint(); }
 
 private:
@@ -97,6 +98,19 @@ private:
     void beginRun(bool uninstall, const juce::File& backupDir);
     void runFinished();
     int currentQueueIndex() const;
+
+    // the "Almost done" note after a run: a white card over the window (Assembler's own look, not a system alert) with the
+    // steps Assembler can't do: the apps' own steps, then restart REAPER and, for new plug-ins, the VST3 rescan
+    struct NoteGroup { juce::String id, title; std::vector<std::pair<juce::String, juce::String>> steps; };
+    std::vector<NoteGroup> noteGroups;           // empty: no note on screen
+    void buildAfterNote();
+    float paintNote(juce::Graphics* g);          // g == nullptr: only measures; returns the card's height
+    juce::Rectangle<int> noteRect() const;
+    juce::Rectangle<int> noteBtn;                // the "OK, I will" button (window coordinates)
+    bool noteHover = false;
+    void closeNote();
+    std::unique_ptr<juce::Component> noteLayer;  // lies over the whole window (also over the search field) while the note is up
+    friend struct NoteLayer;
 
     // the log after a run with errors: save it as a file, send it to support
     juce::File logCopyName() const;              // Assembler-log-<date>.txt on the desktop

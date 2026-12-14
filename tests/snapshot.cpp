@@ -104,6 +104,18 @@ int main(int argc, char** argv) {
         for (auto id : { "reaper", "soundly", "kilohearts", "tdrnova", "reaperkeys", "reaperconfig" }) ds[id] = { ItemStatus::done, 1.0, {} };
         run("after", 1160, 732, M::after, M::selScope, ds, { "reaper", "soundly", "kilohearts", "tdrnova", "reaperkeys", "reaperconfig" }, false, {}, {}, dark);
         run("after_tall", 1160, 1072, M::after, M::selScope, ds, { "reaper", "soundly", "kilohearts", "tdrnova", "reaperkeys", "reaperconfig" }, false, {}, {}, dark);
+        // the "Almost done" note over the window: after updating two plug-ins, and after a full first install
+        for (int k = 0; k < 2; k++) {
+            Look::get().setMode(dark ? Look::dark : Look::light);
+            MainComponent c(true);
+            c.setSize(1160, 732);
+            std::map<juce::String, ItemStatus> ns;
+            std::vector<juce::String> q = k == 0 ? std::vector<juce::String> { "ahh", "alfred" } : std::vector<juce::String> { "reaper", "soundly", "kilohearts", "tdrnova", "reaperkeys", "reaperconfig" };
+            for (auto& id : q) ns[id] = { ItemStatus::done, 1.0, {} };
+            c.setTestState(s, inst, M::after, M::selScope, ns, q, false, {}, {});
+            c.setTestNote();
+            shot(c, dir.getChildFile(juce::String(k == 0 ? "note_plugins" : "note_full") + (dark ? "_dark" : "_light") + ".png"), 1.0f);
+        }
         std::map<juce::String, ItemStatus> fs = ds;
         fs["tdrnova"] = { ItemStatus::failed, 0.0, "The setup stopped with an error (5)" };
         run("failed", 1160, 732, M::finished, M::selScope, fs, { "reaper", "soundly", "kilohearts", "tdrnova", "reaperkeys", "reaperconfig" }, false, {}, {}, dark);
