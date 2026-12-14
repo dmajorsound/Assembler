@@ -87,6 +87,9 @@ int main(int argc, char** argv) {
         run("pick", 1160, 732, M::picking, M::selScope, {}, {}, false, {}, {}, dark);
         run("pick_min", 960, 672, M::picking, M::selScope, {}, {}, false, {}, {}, dark);
         run("pick_big", 1440, 872, M::picking, M::selScope, {}, {}, false, {}, {}, dark);
+        // a few cards picked by hand (the "Untick all" link), and nothing picked at all (a made-up id unticks the rest)
+        run("pick_some", 1160, 732, M::picking, M::selScope, {}, {}, false, {}, { "reaper", "alfred" }, dark);
+        run("pick_none", 1160, 732, M::picking, M::selScope, {}, {}, false, {}, { "-" }, dark);
         run("search", 1160, 732, M::picking, M::selScope, {}, {}, false, "eq", {}, dark);
         run("remove", 1160, 732, M::picking, M::rmScope, {}, {}, false, {}, { "ahh", "alfred" }, dark);
         run("confirm", 1160, 732, M::confirm, M::rmScope, {}, {}, true, {}, { "ahh", "alfred" }, dark);
