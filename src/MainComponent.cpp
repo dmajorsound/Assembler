@@ -13,6 +13,7 @@ static constexpr float UMIN = 0.56f, UMAX = 1.3f, CARD_W = 152.0f, CARD_H = 156.
 
 static const juce::String kDash = juce::String(juce::CharPointer_UTF8("\xe2\x80\x93"));
 static const juce::String kDot = juce::String(juce::CharPointer_UTF8(" \xc2\xb7 "));
+static const char* const kSupport = "support@dmajorsound.com";
 static const juce::String kEllipsis = juce::String(juce::CharPointer_UTF8(" \xe2\x80\xa6"));
 static constexpr const char* kSchool = "https://www.spengergasse.at/";
 
@@ -921,7 +922,7 @@ void MainComponent::sideContent(juce::Graphics* g) {
     else if (mode == after) { ttl = runUninstall ? "Removed. One thing is left." : "Installed. A few things are left.";
                               lead = runUninstall ? "Do this so your DAW forgets what you removed." : "Do these in order. Assembler ticks what it can see itself."; }
     else { ttl = failed ? "Some steps didn't work" : runUninstall ? "All removed" : "All done";
-           lead = failed ? "Details are in the log: " + logPlace()
+           lead = failed ? "Assembler wrote down every step in a log. Send it to support, so we can see what went wrong."
                          : runUninstall ? "Everything you picked was removed from this computer." : "Everything you picked is installed. Open your DAW and have fun."; }
 
     int y = sr.getY();
@@ -963,6 +964,11 @@ void MainComponent::sideContent(juce::Graphics* g) {
         y += (int)para(g, ttl, 17.0f, p.ink, (float)px, (float)y, (float)(pw - uw - 8), true) + 3;
     } else y += (int)para(g, ttl, 17.0f, p.ink, (float)px, (float)y, (float)pw, true) + 3;
     y += (int)para(g, lead, 12.5f, p.sub, (float)px, (float)y, (float)pw) + 12;
+    // after errors: the log box, right under the title (it blinks until the log is saved or sent)
+    const bool logBox = mode == finished && failed > 0;
+    const juce::String logText = savedLog.existsAsFile() ? "Saved: " + savedLog.getFileName() : "To " + juce::String(kSupport);
+    const int logBoxY = y, logBoxH = 14 + 18 + 18 + 10 + 34 + 14;
+    if (logBox) y += logBoxH + 12;
     const int listTop = y;
 
     // ---- the block at the bottom (its height first)
@@ -1057,6 +1063,38 @@ void MainComponent::sideContent(juce::Graphics* g) {
         g->setFont(L.sans(14.0f, 700));
         g->drawText(label, r, juce::Justification::centred, false);
     };
+    if (logBox) {
+        const juce::Rectangle<float> box((float)px, (float)logBoxY, (float)pw, (float)logBoxH);
+        const bool lit = !logHandled && blinkOn;
+        if (g != nullptr) {
+            g->setColour(p.red.withAlpha(logHandled ? 0.05f : L.isDark() ? 0.16f : 0.08f));
+            g->fillRoundedRectangle(box, 9.0f);
+            g->setColour(logHandled ? p.line : p.redText.withAlpha(lit ? 1.0f : 0.35f));
+            g->drawRoundedRectangle(box.reduced(0.75f), 9.0f, logHandled ? 1.2f : 1.8f);
+            const float dy = (float)logBoxY + 14 + 5;
+            if (!logHandled) { g->setColour(p.red.withAlpha(lit ? 1.0f : 0.25f)); g->fillEllipse((float)px + 14, dy, 9, 9); }
+            else drawCheck(*g, { (float)px + 13, dy - 1, 12, 11 }, p.green, 1.6f);
+            g->setColour(p.ink);
+            g->setFont(L.sans(13.5f, 700));
+            g->drawText("Log of what went wrong", px + 32, logBoxY + 14, pw - 46, 18, juce::Justification::centredLeft, true);
+            g->setColour(p.sub);
+            g->setFont(L.sans(12.0f));
+            g->drawText(logText, px + 32, logBoxY + 14 + 18, pw - 46, 18, juce::Justification::centredLeft, true);
+        }
+        const int by2 = logBoxY + 14 + 18 + 18 + 10, bw = (pw - 28 - 10) / 2;
+        const auto small = [&](juce::Rectangle<int> r, const juce::String& label, bool solid, Kind k) {
+            add(r, k, 0);
+            if (g == nullptr) return;
+            const bool hov = hoverKind == k;
+            if (solid) { g->setColour(p.redText.withMultipliedAlpha(hov ? 0.88f : 1.0f)); g->fillRoundedRectangle(r.toFloat(), 8.0f); g->setColour(juce::Colours::white); }
+            else { g->setColour(p.bg); g->fillRoundedRectangle(r.toFloat(), 8.0f); g->setColour(p.line); g->drawRoundedRectangle(r.toFloat().reduced(0.6f), 8.0f, 1.2f);
+                   g->setColour(p.ink.withMultipliedAlpha(hov ? 0.8f : 1.0f)); }
+            g->setFont(L.sans(13.0f, 700));
+            g->drawText(label, r, juce::Justification::centred, false);
+        };
+        small({ px + 14, by2, bw, 34 }, "Save log" + kEllipsis.trimStart(), false, saveLog);
+        small({ px + 14 + bw + 10, by2, bw, 34 }, "Send to support", true, mailLog);
+    }
     const juce::Rectangle<int> full(px, yy, pw, 38);
     if (confirming) {
         const int hw = (pw - 10) / 2;
@@ -1442,6 +1480,8 @@ void MainComponent::mouseUp(const juce::MouseEvent& e) {
         case showConfig:
             if (configFile.existsAsFile()) configFile.revealToUser(); else configFile.getParentDirectory().revealToUser();
             break;
+        case saveLog: saveLogAs(); break;
+        case mailLog: mailLogToSupport(); break;
         case showFiles: {
             const juce::File f = workFolder();
             if (f.isDirectory()) f.revealToUser(); else logFile().revealToUser();
@@ -1657,6 +1697,7 @@ void MainComponent::runFinished() {
             afterStuff = afterStuff || (!runUninstall && guideFor(id) != nullptr) || it->isFiles() || it->isPlugin() || it->installType == "dylib" || it->installType == "dll";
     }
     mode = bad > 0 || !afterStuff ? finished : after;
+    logHandled = false; savedLog = juce::File();
     if (mode == after && !runUninstall) {
         // what the students still have to do by hand: big and with a warning sign, the list on the side is easy to overlook
         juce::StringArray todo;
@@ -1688,8 +1729,94 @@ void MainComponent::runFinished() {
     relayout();
 }
 
+// ---- the log after errors ---------------------------------------------------------------------------------------------
+
+juce::File MainComponent::logCopyName() const {
+    return juce::File::getSpecialLocation(juce::File::userDesktopDirectory)
+        .getChildFile("Assembler-log-" + juce::Time::getCurrentTime().formatted("%Y-%m-%d-%H%M") + ".txt");
+}
+
+bool MainComponent::writeLogCopy(const juce::File& to) const {
+    // a few lines on top, so support knows which computer and which run it is; then the whole log
+    juce::String head;
+    head << "Assembler " << ADA_VERSION_SHOWN << " log, saved " << juce::Time::getCurrentTime().formatted("%Y-%m-%d %H:%M") << "\n"
+         << "Computer: " << juce::SystemStats::getOperatingSystemName() << ", " << juce::SystemStats::getCpuModel() << "\n";
+    for (auto& id : runQueue) {
+        const auto f = runStatus.find(id);
+        if (f != runStatus.end() && f->second.phase == ItemStatus::failed) head << "Didn't work: " << id << ": " << f->second.note << "\n";
+    }
+    head << "----------------------------------------------------------------\n";
+    const juce::String body = logFile().existsAsFile() ? logFile().loadFileAsString() : juce::String("(the log file is missing: " + logPlace() + ")\n");
+    return to.replaceWithText(head + body, false, false, "\n");
+}
+
+void MainComponent::saveLogAs() {
+    juce::WeakReference<MainComponent> weak(this);
+    chooser = std::make_unique<juce::FileChooser>("Save the Assembler log", logCopyName(), "*.txt");
+    chooser->launchAsync(juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::canSelectFiles | juce::FileBrowserComponent::warnAboutOverwriting,
+                         [weak](const juce::FileChooser& fc) {
+        if (weak == nullptr) return;
+        auto f = fc.getResult();
+        if (f == juce::File()) return;
+        if (!f.hasFileExtension("txt")) f = f.withFileExtension("txt");
+        if (weak->writeLogCopy(f)) { weak->savedLog = f; weak->logHandled = true; f.revealToUser(); }
+        else juce::AlertWindow::showAsync(juce::MessageBoxOptions().withIconType(juce::MessageBoxIconType::WarningIcon)
+                 .withTitle("The log couldn't be saved").withMessage("Please pick another folder, for example your Desktop.")
+                 .withButton("OK", 1).withAssociatedComponent(weak.get()), nullptr);
+        weak->repaint();
+    });
+}
+
+void MainComponent::mailLogToSupport() {
+    // a mail link can't carry a file: Assembler saves the log on the desktop, shows it, and opens a prepared mail;
+    // the student drags the file into the mail. The mail also carries the last lines of the log, in case they forget.
+    if (!savedLog.existsAsFile()) {
+        const auto f = logCopyName();
+        if (writeLogCopy(f)) savedLog = f;
+    }
+    juce::String failedList, tail;
+    for (auto& id : runQueue) {
+        const auto f = runStatus.find(id);
+        const ItemDef* it = snap.item(id);
+        if (f != runStatus.end() && f->second.phase == ItemStatus::failed)
+            failedList << "- " << (it != nullptr ? it->name : id) << ": " << f->second.note << "\n";
+    }
+    juce::StringArray lines;
+    lines.addLines(logFile().loadFileAsString());
+    lines.removeEmptyStrings();
+    for (int i = lines.size() - 1, n = 0; i >= 0 && n < 1200; i--) {
+        if (lines[i].contains("---- run with")) { tail = lines[i] + "\n" + tail; break; }
+        tail = lines[i] + "\n" + tail;
+        n += lines[i].length();
+    }
+    juce::String body;
+    body << "Hello,\n\nsome steps in Assembler didn't work:\n" << failedList << "\n"
+         << (savedLog.existsAsFile() ? "The whole log is attached: " + savedLog.getFileName() + " (on my Desktop).\n\n"
+                                     : "Please find the log here: " + logPlace() + "\n\n")
+         << "Assembler " << ADA_VERSION_SHOWN << ", " << juce::SystemStats::getOperatingSystemName() << "\n\n"
+         << "The last lines of the log:\n" << tail;
+    const juce::String subject = "Assembler " + juce::String(ADA_VERSION_SHOWN) + ": installation problem";
+    const juce::String link = "mailto:" + juce::String(kSupport) + "?subject=" + juce::URL::addEscapeChars(subject, true)
+                            + "&body=" + juce::URL::addEscapeChars(body.replace("\n", "\r\n"), true);
+    if (savedLog.existsAsFile()) savedLog.revealToUser();
+    const bool opened = juce::URL(link).launchInDefaultBrowser();
+    logHandled = true;
+    repaint();
+    const juce::String where = savedLog.existsAsFile() ? "The log is saved on your Desktop:\n" + savedLog.getFileName() : "The log is here:\n" + logPlace();
+    juce::AlertWindow::showAsync(juce::MessageBoxOptions().withIconType(juce::MessageBoxIconType::InfoIcon)
+        .withTitle(opened ? "Please attach the log to the mail" : "Please send the log by mail")
+        .withMessage(opened ? where + "\n\nYour mail program opens with a mail to " + juce::String(kSupport)
+                              + ". Drag the log file into the mail, then send it."
+                            : where + "\n\nAssembler couldn't open your mail program. Please write to " + juce::String(kSupport)
+                              + " and attach this file.")
+        .withButton("OK", 1).withAssociatedComponent(this), nullptr);
+}
+
 void MainComponent::timerCallback() {
-    if (++blinkTicks >= 7) { blinkTicks = 0; blinkOn = !blinkOn; if (self && self->state() == SelfUpdate::newerOut) repaint(); }
+    if (++blinkTicks >= 7) {
+        blinkTicks = 0; blinkOn = !blinkOn;
+        if ((self && self->state() == SelfUpdate::newerOut) || (mode == finished && !logHandled)) repaint();
+    }
     const bool selfBusy = self && (self->state() == SelfUpdate::downloading || self->state() == SelfUpdate::installing);
     if (mode == running || selfBusy) repaint();
     if (mode == after) {

@@ -36,10 +36,11 @@ public:
     void setTestState(const Catalog::Snapshot& s, const std::map<juce::String, InstalledInfo>& inst, Mode m, Scope sc,
                       const std::map<juce::String, ItemStatus>& run, const std::vector<juce::String>& queue, bool uninstall,
                       const juce::String& query, const std::set<juce::String>& ticks);
+    void setTestLog(bool blink, bool handled, const juce::File& saved) { blinkOn = blink; logHandled = handled; savedLog = saved; repaint(); }
 
 private:
     enum Kind { none, card, qicon, refresh, searchClear, scopeBtn, chip, extra, goBtn, backBtn, stepBtn, openGuide, showConfig, showFiles,
-                updNote, site, barGo, barLater, barNotes, updKeys, untickAll };
+                updNote, site, barGo, barLater, barNotes, updKeys, saveLog, mailLog, untickAll };
     struct Hit { juce::Rectangle<int> r; Kind kind; int index; int region; };   // region: 0 fixed, 1 cards (scroll), 2 side list (scroll)
 
     void timerCallback() override;
@@ -96,6 +97,14 @@ private:
     void beginRun(bool uninstall, const juce::File& backupDir);
     void runFinished();
     int currentQueueIndex() const;
+
+    // the log after a run with errors: save it as a file, send it to support
+    juce::File logCopyName() const;              // Assembler-log-<date>.txt on the desktop
+    bool writeLogCopy(const juce::File& to) const;
+    void saveLogAs();
+    void mailLogToSupport();
+    bool logHandled = false;                     // saved or sent: the log box stops blinking
+    juce::File savedLog;
 
     // drawing
     void paintHeader(juce::Graphics& g);
