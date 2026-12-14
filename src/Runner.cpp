@@ -567,6 +567,22 @@ static bool writeChoices(const PlanItem& it, const juce::File& f) {
     return f.replaceWithText(x, false, false, "\n");
 }
 
+// the shell lines that mount disk image "$1" at folder "$2" (read-only). A disk image with a license agreement (REAPER's
+// has one) can't be mounted without someone answering it, and answering by script isn't reliable on every macOS. So the
+// first try gets no answer at all; when it fails, a plain copy of the image without the agreement is made next to the
+// mount folder and mounted instead (the way Homebrew does it). Every step that fails is written to the log.
+static const char* kMountDmg =
+    "mount_dmg() {\n"
+    "  if /usr/bin/hdiutil attach -nobrowse -noautoopen -noverify -readonly -mountpoint \"$2\" \"$1\" < /dev/null >> \"$L\" 2>&1; then return 0; fi\n"
+    "  echo \"hdiutil: $1 can't be mounted as it is (license agreement?), trying a copy without it\" >> \"$L\"\n"
+    "  C=\"$2.cdr\"; /bin/rm -f \"$C\"\n"
+    "  if ! /usr/bin/hdiutil convert -quiet -format UDTO -o \"$C\" \"$1\" < /dev/null >> \"$L\" 2>&1; then\n"
+    "    echo \"hdiutil: $1 can't be read (damaged download?)\" >> \"$L\"; /bin/rm -f \"$C\"; return 1\n"
+    "  fi\n"
+    "  if /usr/bin/hdiutil attach -nobrowse -noautoopen -noverify -readonly -mountpoint \"$2\" \"$C\" < /dev/null >> \"$L\" 2>&1; then return 0; fi\n"
+    "  echo \"hdiutil: the copy of $1 can't be mounted either\" >> \"$L\"; /bin/rm -f \"$C\"; return 1\n"
+    "}\n";
+
 // the shell lines that install whatever is in folder "$1": the first package (not an uninstaller), else the first app
 static const char* kInstallFrom =
     "install_from() {\n"
@@ -588,6 +604,7 @@ juce::String macInstallScript(const std::vector<PlanItem*>& items, const juce::F
        << "# Runs once, with administrator rights, then this folder is deleted.\n"
        << "S=" << shellQuote(status.getFullPathName()) << "\n"
        << "L=" << shellQuote(log.getFullPathName()) << "\n"
+       << kMountDmg
        << kInstallFrom;
     for (auto* it : items) {
         const juce::String id = it->item.id;   // (a-z, 0-9, dash: safe inside the echo lines below)
@@ -641,14 +658,14 @@ juce::String macInstallScript(const std::vector<PlanItem*>& items, const juce::F
                     << "  if [ $R -eq 0 ]; then echo \"ok " << id << "\" >> \"$S\"; elif [ $R -eq 99 ]; then echo \"fail " << id << " missing\" >> \"$S\"; "
                     << "else echo \"fail " << id << " installer\" >> \"$S\"; fi\n";
             }
-            // (a disk image with a license agreement waits for "Y": yes answers it)
+            // (mount_dmg also copes with a disk image that has a license agreement, like REAPER's)
             sh << "M=$(/usr/bin/mktemp -d /tmp/ada-mount.XXXXXX)\n"
                << "if [ -z \"$M\" ]; then\n"
                << "  echo \"fail " << id << " mount\" >> \"$S\"\n"
-               << "elif /usr/bin/yes | /usr/bin/hdiutil attach -nobrowse -noautoopen -noverify -quiet -mountpoint \"$M\" " << file << " >> \"$L\" 2>&1; then\n"
+               << "elif mount_dmg " << file << " \"$M\"; then\n"
                << run
                << "  /usr/bin/hdiutil detach -quiet \"$M\" >/dev/null 2>&1 || /usr/bin/hdiutil detach -force -quiet \"$M\" >/dev/null 2>&1\n"
-               << "  rmdir \"$M\" 2>/dev/null\n"
+               << "  rmdir \"$M\" 2>/dev/null; /bin/rm -f \"$M.cdr\"\n"
                << "else\n"
                << "  rmdir \"$M\" 2>/dev/null\n"
                << "  echo \"fail " << id << " mount\" >> \"$S\"\n"
