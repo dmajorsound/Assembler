@@ -36,7 +36,7 @@ public:
     void setTestState(const Catalog::Snapshot& s, const std::map<juce::String, InstalledInfo>& inst, Mode m, Scope sc,
                       const std::map<juce::String, ItemStatus>& run, const std::vector<juce::String>& queue, bool uninstall,
                       const juce::String& query, const std::set<juce::String>& ticks);
-    void setTestLog(bool blink, bool handled, const juce::File& saved) { blinkOn = blink; logHandled = handled; savedLog = saved; repaint(); }
+    void setTestLog(bool blink, bool handled, const juce::File& saved) { blinkOn = blink; logHandled = handled; savedLog = saved; logBlinks = seriousFailures() ? 8 : 0; repaint(); }
 
 private:
     enum Kind { none, card, qicon, refresh, searchClear, scopeBtn, chip, extra, goBtn, backBtn, stepBtn, openGuide, showConfig, showFiles,
@@ -103,7 +103,9 @@ private:
     bool writeLogCopy(const juce::File& to) const;
     void saveLogAs();
     void mailLogToSupport();
-    bool logHandled = false;                     // saved or sent: the log box stops blinking
+    bool logHandled = false;                     // saved or sent: the log box turns calm
+    int logBlinks = 0;                           // the log box blinks a few times after the run, then stays still
+    int seriousFailures() const;                 // failed steps a student can't fix alone (not: no internet, REAPER open)
     juce::File savedLog;
 
     // drawing
