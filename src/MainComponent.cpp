@@ -883,6 +883,10 @@ void MainComponent::sideContent(juce::Graphics* g) {
     const int n = (int)pk.size();
     if (g == nullptr) stepKeys.clear();
 
+    // is there anything the user could tick? (then "nothing picked" is their choice, not "up to date")
+    bool anyEligible = false;
+    for (auto i : allItems()) anyEligible = anyEligible || eligible(snap.manifest.items[(size_t)i]);
+
     int failed = 0;
     for (auto& [id, s] : runStatus) if (s.phase == ItemStatus::failed) failed++;
 
@@ -892,6 +896,8 @@ void MainComponent::sideContent(juce::Graphics* g) {
     if (confirming) { ttl = "Remove " + juce::String(n) + (n == 1 ? " item" : " items") + " from this computer?"; lead = "Assembler saves a backup first. Your presets, projects and settings stay."; }
     else if (choosing && rm) { ttl = n ? juce::String(n) + (n == 1 ? " item" : " items") + " to uninstall" : juce::String("Pick what to remove");
                                lead = n ? "Your own settings and projects stay." : "Tick the installed items you want to remove."; }
+    else if (choosing && !n && anyEligible && scope == selScope) { ttl = "Nothing picked";
+                                              lead = "Tick what you want to install, or click Update all or Install all."; }
     else if (choosing && scope == updScope) { ttl = n ? juce::String(n) + (n == 1 ? " update" : " updates") + " ready" : juce::String("Everything is up to date");
                                               lead = n ? "Download about " + juce::String(mb()) + " MB" + kDot + "needs internet" : juce::String("No updates right now."); }
     else if (choosing) { ttl = n ? juce::String(n) + (n == 1 ? " item" : " items") + " ready to install" : juce::String("Everything is up to date");
@@ -929,7 +935,19 @@ void MainComponent::sideContent(juce::Graphics* g) {
         for (int i = 0; i < 4; i++) add({ px + (int)(i * segW), y, (int)segW, 30 }, scopeBtn, i);
         y += 30 + 14;
     } else y += 18;
-    y += (int)para(g, ttl, 17.0f, p.ink, (float)px, (float)y, (float)pw, true) + 3;
+    // "Untick all" on the right of the title, while something is picked
+    if (choosing && n > 0) {
+        const juce::String ul = "Untick all";
+        const int uw = (int)textW(L.sans(12.0f, 700), ul) + 8;
+        const juce::Rectangle<int> ur(px + pw - uw, y, uw, 22);
+        add(ur, untickAll, 0);
+        if (g != nullptr) {
+            g->setColour(hoverKind == untickAll ? p.ink : (rm ? p.redText : p.accent));
+            g->setFont(L.sans(12.0f, 700));
+            g->drawText(ul, ur, juce::Justification::centredRight, false);
+        }
+        y += (int)para(g, ttl, 17.0f, p.ink, (float)px, (float)y, (float)(pw - uw - 8), true) + 3;
+    } else y += (int)para(g, ttl, 17.0f, p.ink, (float)px, (float)y, (float)pw, true) + 3;
     y += (int)para(g, lead, 12.5f, p.sub, (float)px, (float)y, (float)pw) + 12;
     const int listTop = y;
 
@@ -1031,7 +1049,7 @@ void MainComponent::sideContent(juce::Graphics* g) {
         button({ px, yy, hw, 38 }, "Cancel", 1, true, backBtn);
         button({ px + hw + 10, yy, hw, 38 }, "Uninstall", 2, true, goBtn);
     } else if (choosing) {
-        const juce::String lbl = !n ? (rm ? "Nothing to uninstall" : scope == updScope ? "No updates" : "Nothing to install")
+        const juce::String lbl = !n ? (rm ? "Nothing to uninstall" : scope == updScope ? "No updates" : anyEligible && scope == selScope ? "Nothing picked" : "Nothing to install")
             : rm ? "Uninstall " + juce::String(n) + (n == 1 ? " item" : " items")
             : scope == updScope ? "Update " + juce::String(n) + (n == 1 ? " item" : " items")
             : scope == allScope ? "Assemble all " + juce::String(n)
@@ -1320,6 +1338,16 @@ void MainComponent::toggleCard(int index) {
     relayout();
 }
 
+void MainComponent::untickEverything() {
+    if (mode != picking) return;
+    if (scope == rmScope) rmTicked.clear();
+    else {
+        for (auto i : allItems()) { const auto& it = snap.manifest.items[(size_t)i]; ticked[it.id] = false; touched.insert(it.id); }
+        scope = selScope;
+    }
+    relayout();
+}
+
 void MainComponent::mouseUp(const juce::MouseEvent& e) {
     const Hit* h = hitAt(e.getPosition());
     if (h == nullptr || !e.mouseWasClicked()) return;
@@ -1335,7 +1363,7 @@ void MainComponent::mouseUp(const juce::MouseEvent& e) {
             break;
         }
         case refresh:
-            if (mode != running && catalog) { touched.clear(); catalog->refresh(); detect(); }
+            if (mode != running && catalog) { catalog->refresh(); detect(); }   // (what the user ticked or unticked stays)
             break;
         case searchClear: searchBox.setText({}, true); searchBox.grabKeyboardFocus(); break;
         case card:
@@ -1376,11 +1404,14 @@ void MainComponent::mouseUp(const juce::MouseEvent& e) {
             else if (mode == running) runner.cancel();
             else if (mode == after) { mode = finished; sideScrollY = 0; relayout(); }
             else if (mode == finished) {
-                mode = picking; runStatus.clear(); runQueue.clear(); doneKeys.clear(); touched.clear(); rmTicked.clear();
+                // back to the list: what the user picked stays picked (what is installed now drops out by itself),
+                // what they left out stays out - also after a step that didn't work
+                mode = picking; runStatus.clear(); runQueue.clear(); doneKeys.clear(); rmTicked.clear();
                 scope = selScope; sideScrollY = 0; runUninstall = false;
                 recomputeDefaults(); relayout();
             }
             break;
+        case untickAll: untickEverything(); break;
         case updKeys: {
             if (mode != picking) break;
             const auto items = shortcutItems();

@@ -39,7 +39,7 @@ public:
 
 private:
     enum Kind { none, card, qicon, refresh, searchClear, scopeBtn, chip, extra, goBtn, backBtn, stepBtn, openGuide, showConfig, showFiles,
-                updNote, site, barGo, barLater, barNotes, updKeys };
+                updNote, site, barGo, barLater, barNotes, updKeys, untickAll };
     struct Hit { juce::Rectangle<int> r; Kind kind; int index; int region; };   // region: 0 fixed, 1 cards (scroll), 2 side list (scroll)
 
     void timerCallback() override;
@@ -84,6 +84,7 @@ private:
     juce::String removeText(const ItemDef& it) const;
     void setScope(Scope s);
     void toggleCard(int index);
+    void untickEverything();                     // the "Untick all" link: nothing is picked any more
     void showCardMenu(int index);
     void openUrl(const juce::String& u) const;
     void showNotes();
