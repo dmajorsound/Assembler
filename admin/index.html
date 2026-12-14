@@ -408,7 +408,7 @@ function renderEditor(){
    (it.kind==="plugin"?'<div class="f"><span class="lab">Plug-in formats this item offers</span><div class="chips">'+["vst3","au","clap"].map(function(f){return '<button type="button" class="chip" data-fmt="'+f+'" aria-pressed="'+!!it.formats[f]+'">'+f.toUpperCase()+'</button>'}).join("")+'</div></div>':"")+
    '<details style="margin:0 0 12px"><summary style="cursor:pointer;font-size:12.5px;font-weight:600;color:var(--sub)">How Assembler detects what is installed (optional)</summary><div class="two" style="margin-top:10px"><div class="f"><label for="dMac">macOS: package id or app name</label><input type="text" id="dMac" class="mono" placeholder="com.dmajorsound.alfred" value="'+esc(it.install.detectMac)+'"></div><div class="f"><label for="dWin">Windows: name in Apps list</label><input type="text" id="dWin" class="mono" placeholder="Alfred" value="'+esc(it.install.detectWin)+'"></div></div></details></div>';
  }
- h+='<div class="box"><h3>For students</h3>'+chk("eMac","Offer on macOS",it.platforms.mac)+chk("eWin","Offer on Windows",it.platforms.win)+chk("ePre","Ticked by default when it is new or has an update",it.preselect)+chk("eVis","Visible in Assembler",it.visible)+'</div>';
+ h+='<div class="box"><h3>For students</h3>'+chk("eMac","Offer on macOS",it.platforms.mac)+chk("eWin","Offer on Windows",it.platforms.win)+chk("eVis","Visible in Assembler",it.visible)+'</div>';
  h+='<p class="note" id="eErr" style="padding:0 0 10px;color:var(--redText);font-weight:600" role="alert"></p></div>';
  h+='<footer>'+(E.isNew?"":'<button type="button" class="btn danger" id="eDel">Remove item</button>')+'<span class="sp"></span><button type="button" class="btn sec" id="eCancel">Cancel</button><button type="button" class="btn" id="eSave">'+(E.isNew?"Add item":"Save item")+'</button></footer>';
  $("dlg").innerHTML=h;
@@ -447,7 +447,7 @@ function syncFromForm(){
  var it=E.item,g=function(id){var e=$(id);return e?e.value:null},c=function(id){var e=$(id);return e?e.checked:null};
  if($("eName")){it.name=g("eName").trim();it.kind=g("eKind");it.what=g("eWhat").trim();
   var grp=g("eGroup");it.group=grp==="__new"?($("eGroupNew").value.trim()||it.group):grp;it.manual=g("eManual").trim();
-  it.platforms={mac:c("eMac"),win:c("eWin")};it.preselect=c("ePre");it.visible=c("eVis")}
+  it.platforms={mac:c("eMac"),win:c("eWin")};it.visible=c("eVis")}
  var s=it.source;
  if(s.type==="github"&&$("sRepo")){s.repo=g("sRepo").trim();s.channel=g("sChan")}
  if(s.type==="url"&&$("sMac")){s.detect=g("sDet");s.version=$("sVer")?g("sVer").trim():(s.version||"");s.mac=g("sMac").trim();s.win=g("sWin").trim()}

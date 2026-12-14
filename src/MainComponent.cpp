@@ -114,8 +114,6 @@ MainComponent::MainComponent(bool off) : offline(off) {
     for (auto& x : juce::StringArray::fromTokens(f, ",", "")) if (x.isNotEmpty()) formats.insert(x);
     extrasOn["backup"] = settings().getBoolValue("extra.backup", true);
     extrasOn["keepkeys"] = settings().getBoolValue("extra.keepkeys", true);
-    if (!offline)
-        for (auto& x : juce::StringArray::fromTokens(settings().getValue("picks.off", ""), ",", "")) if (x.isNotEmpty()) leftOut.insert(x);
 
     searchBox.setMultiLine(false);
     searchBox.setReturnKeyStartsNewLine(false);
@@ -207,26 +205,13 @@ void MainComponent::detect() {
     });
 }
 
-// a card is ticked by itself when the item is missing or has an update - unless Bernd said so, or the user changed it
+// when Assembler opens nothing is ticked (Bernd, 2026-12-14): the user picks by hand, or with Update all / Install all;
+// what the user ticked or unticked stays as it is
 void MainComponent::recomputeDefaults() {
     for (auto i : allItems()) {
         const auto& it = snap.manifest.items[(size_t)i];
-        if (touched.count(it.id)) continue;
-        const auto s = rowState(it);
-        ticked[it.id] = s.selectable && s.needed && it.preselect && !leftOut.count(it.id);
+        if (!touched.count(it.id)) ticked[it.id] = false;
     }
-}
-
-// what the user unticks by hand is remembered (settings "picks.off"), so it stays unticked after a restart too;
-// ticking it again - by hand, with "Update all", "Install all" or Bernd's "Update" - forgets it
-void MainComponent::rememberPick(const juce::String& id, bool on) {
-    if (on == !leftOut.count(id)) return;
-    if (on) leftOut.erase(id); else leftOut.insert(id);
-    if (testMode || offline) return;
-    juce::StringArray all;
-    for (auto& x : leftOut) all.add(x);
-    settings().setValue("picks.off", all.joinIntoString(","));
-    settings().saveIfNeeded();
 }
 
 // ---- what is shown ---------------------------------------------------------------------------------------------------
@@ -472,6 +457,8 @@ MainComponent::RowState MainComponent::rowState(const ItemDef& it) const {
     const bool installedAfterOnline = in->since != juce::Time() && r != nullptr && r->state == 1 && r->fileDate != juce::Time()
                                       && in->since >= r->fileDate;
     const auto upToDate = [&] { s.status = "Up to date"; s.statusColour = p.green; s.check = true; return s; };
+    // installed, but Assembler can't tell whether it is the newest: green as well (Bernd: everything that is there is green)
+    const auto installedHere = [&] { s.status = "Installed"; s.statusColour = p.green; s.check = true; return s; };
 
     bool update = false;
     if (it.isFiles()) {
@@ -480,10 +467,10 @@ MainComponent::RowState MainComponent::rowState(const ItemDef& it) const {
     } else if (watched) {
         if (r != nullptr && r->state == 1 && r->stamp.isNotEmpty() && in->record.stamp.isNotEmpty() && r->stamp != in->record.stamp) update = true;
         else if (!in->record.exists && installedAfterOnline) return upToDate();
-        else if (!in->record.exists || r == nullptr || r->state != 1) { s.status = "Installed"; return s; }
+        else if (!in->record.exists || r == nullptr || r->state != 1) return installedHere();
     } else if (r != nullptr && r->state == 1 && r->version.isNotEmpty() && in->version.isNotEmpty() && newer(r->version, in->version)) update = true;
     else if (it.source == "url" && it.version.isNotEmpty() && in->version.isNotEmpty() && newer(it.version, in->version)) update = true;
-    else if (in->version.isEmpty()) { if (installedAfterOnline) return upToDate(); s.status = "Installed"; return s; }
+    else if (in->version.isEmpty()) { if (installedAfterOnline) return upToDate(); return installedHere(); }
 
     if (update) { s.dot = true; s.statusColour = p.redText; s.needed = true; s.status = "Update"; return s; }
     s.status = "Up to date"; s.statusColour = p.green; s.check = true;
@@ -612,7 +599,8 @@ void MainComponent::paintCard(juce::Graphics& g, int index, juce::Rectangle<floa
 
     g.setColour(on ? accent.withAlpha(rm ? 0.07f : (L.isDark() ? 0.14f : 0.07f)) : hover ? p.accent.withAlpha(L.isDark() ? 0.08f : 0.05f) : p.bg);
     g.fillRoundedRectangle(r, 12 * k);
-    g.setColour(on ? accent : p.line);
+    // the frame: blue when ticked, red when there is an update, green when it is on this computer and needs nothing
+    g.setColour(on ? accent : (choosing && s.dot) ? p.redText : (choosing && s.check) ? p.green : p.line);
     g.drawRoundedRectangle(r.reduced(0.75f), 12 * k, 1.5f);
 
     paintThumb(g, it, { r.getX() + 12 * k, r.getY() + 12 * k, 54 * k, 54 * k }, 13 * k);
@@ -1370,9 +1358,9 @@ bool MainComponent::keyPressed(const juce::KeyPress& k) {
 void MainComponent::setScope(Scope s) {
     scope = s;
     if (s == updScope) {
-        for (auto i : allItems()) { const auto& it = snap.manifest.items[(size_t)i]; const auto st = rowState(it); ticked[it.id] = st.selectable && st.needed && isInstalled(it); touched.insert(it.id); if (ticked[it.id]) rememberPick(it.id, true); }
+        for (auto i : allItems()) { const auto& it = snap.manifest.items[(size_t)i]; const auto st = rowState(it); ticked[it.id] = st.selectable && st.needed && isInstalled(it); touched.insert(it.id); }
     } else if (s == allScope) {
-        for (auto i : allItems()) { const auto& it = snap.manifest.items[(size_t)i]; const auto st = rowState(it); ticked[it.id] = st.selectable && st.needed; touched.insert(it.id); if (ticked[it.id]) rememberPick(it.id, true); }
+        for (auto i : allItems()) { const auto& it = snap.manifest.items[(size_t)i]; const auto st = rowState(it); ticked[it.id] = st.selectable && st.needed; touched.insert(it.id); }
     } else if (s == rmScope) rmTicked.clear();
     sideScrollY = 0;
     relayout();
@@ -1386,7 +1374,6 @@ void MainComponent::toggleCard(int index) {
     else {
         ticked[it.id] = !(ticked.count(it.id) && ticked[it.id]);
         touched.insert(it.id);
-        rememberPick(it.id, ticked[it.id]);
         scope = selScope;   // picking by hand: "Selected"
     }
     relayout();
@@ -1396,7 +1383,7 @@ void MainComponent::untickEverything() {
     if (mode != picking) return;
     if (scope == rmScope) rmTicked.clear();
     else {
-        for (auto i : allItems()) { const auto& it = snap.manifest.items[(size_t)i]; ticked[it.id] = false; touched.insert(it.id); if (eligible(it)) rememberPick(it.id, false); }
+        for (auto i : allItems()) { const auto& it = snap.manifest.items[(size_t)i]; ticked[it.id] = false; touched.insert(it.id); }
         scope = selScope;
     }
     relayout();
@@ -1510,7 +1497,7 @@ void MainComponent::mouseUp(const juce::MouseEvent& e) {
         case site: openUrl(kSchool); break;
         case barGo:
             if (barKind() == bernd) {
-                for (auto i : allItems()) { const auto& it = snap.manifest.items[(size_t)i]; const auto s = rowState(it); if (s.selectable && s.needed) { ticked[it.id] = true; touched.insert(it.id); rememberPick(it.id, true); } }
+                for (auto i : allItems()) { const auto& it = snap.manifest.items[(size_t)i]; const auto s = rowState(it); if (s.selectable && s.needed) { ticked[it.id] = true; touched.insert(it.id); } }
                 scope = selScope;
                 startRun(false);
             } else if (self) self->install();
