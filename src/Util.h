@@ -11,6 +11,7 @@ namespace ada {
 // (The repository must be public: the app reads it without a login.)
 constexpr const char* kRepo = "dmajorsound/Assembler";
 // the toolkit list and the icons the admin page publishes live on the website; the GitHub copy is the fallback (and the home of older entries)
+// (2026-12-08, version 0.1.7 beta)
 constexpr const char* kServer = "https://dmajorsound.com/assembler/data/";
 constexpr const char* kRaw = "https://raw.githubusercontent.com/dmajorsound/Assembler/main/";
 

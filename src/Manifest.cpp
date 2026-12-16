@@ -13,6 +13,8 @@ static const char* kKnownList = "https://raw.githubusercontent.com/dmajorsound/C
 // The newest releases: dmajorsound.com first (its download page asks GitHub itself, at most every 5 minutes, and knows a
 // new release within minutes), then Collector's file on the "versions" branch (GitHub runs that action late, sometimes
 // hours). Both have the same shape.
+// Why (2026-12-10): version 0.1.9 beta added Collector's file (updated every 15 minutes, not under GitHub's limit of 60
+// questions an hour that a whole school shares); version 0.1.10 beta put dmajorsound.com in front of it.
 static const char* kVersionsSite = "https://dmajorsound.com/software/dl.php?info=all";
 static const char* kVersionsList = "https://raw.githubusercontent.com/dmajorsound/Collector/versions/versions.json";
 
@@ -22,6 +24,7 @@ static constexpr const char* kOs = "win";
 static constexpr const char* kOs = "mac";   // (Linux: not shipped; the tests pretend to be a Mac)
 #endif
 
+// (2026-12-08, version 0.1.4 beta; used for SWS and, since version 0.1.5 beta, Soundly's own Apple chip download)
 // true on a Mac with an Apple chip (also when Assembler itself runs through Rosetta)
 static bool appleSilicon() {
 #if JUCE_MAC
@@ -82,6 +85,7 @@ bool Catalog::parse(const juce::String& json, Manifest& m) {
             if (d.iconPath.isNotEmpty() && !repoPath(d.iconPath)) d.iconPath.clear();
             if (d.manual.isNotEmpty() && !httpsUrl(d.manual)) d.manual.clear();
             d.visible = flag(t, "visible", true);
+            // (read, but it ticks nothing any more: Bernd wants nothing ticked when Assembler opens, 2026-12-14, PR #8)
             d.preselect = flag(t, "preselect", true);
             d.here = flag(t["platforms"], kOs, true);
             for (auto* f : { "vst3", "au", "clap" })
@@ -121,6 +125,7 @@ bool Catalog::parse(const juce::String& json, Manifest& m) {
             } else if (d.source == "github") {
                 d.repo = str(src, "repo");
                 d.stableOnly = str(src, "channel") == "stable";
+                // (2026-12-08, version 0.1.6 beta)
                 {   // the admin page looked the newest release up and wrote it down: students' Assembler then doesn't ask GitHub
                     const juce::var rel = src["release"];
                     if (rel.isObject() && plainTag(str(rel, "version")) && httpsUrl(str(rel, "page"))) {
@@ -268,6 +273,7 @@ static juce::Image builtInIcon(const ItemDef& d) {
     return {};
 }
 
+// (2026-12-07, version 0.1.2 beta: "Fixed REAPER and SWS items")
 // REAPER and SWS are always in the list, even when the published list doesn't have them
 static void addFixedItems(Manifest& m) {
     Manifest b;
@@ -325,6 +331,7 @@ void Catalog::run() {
     // 1. the manifest, and Collector's list of the dmajorsound installers
     juce::String body; int status = 0;
     Manifest m;
+    // Why (2026-12-08, version 0.1.7 beta): the list Bernd publishes is read from dmajorsound.com first; GitHub is the fallback.
     bool fromNet = httpGet(juce::String(kServer) + "manifest.json", body, status, 8000, cancelled, 1000000) && parse(body, m);
     if (!fromNet && !threadShouldExit()) { m = Manifest(); fromNet = httpGet(juce::String(kRaw) + "manifest.json", body, status, 8000, cancelled, 1000000) && parse(body, m); }
     if (threadShouldExit()) return;
@@ -443,6 +450,7 @@ static Remote fetchSws(const ItemDef& it, const Cancelled& cancelled) {
     r.asset = link;
     r.page = "https://www.sws-extension.org/";
     r.state = 1;
+    // (2026-12-13, PR #1: SWS installed without Assembler showed a grey "Installed"; Bernd wants every up-to-date item green)
     // when the newest version went online: an SWS that someone installed after that is up to date
     if (auto p = probe(link, 8000, cancelled); p.ok) { r.fileDate = p.modified; if (p.size > 0) r.size = p.size; }
     juce::ignoreUnused(it);
@@ -479,6 +487,7 @@ Remote Catalog::fetch(const ItemDef& it, const std::map<juce::String, KnownTool>
         } else {
             r.state = p.ok ? 1 : 2;
             r.stamp = p.stamp;
+            // (2026-12-13, PR #1: when the file at the link last changed, to show green for apps installed without Assembler)
             r.fileDate = p.modified;
             if (!p.ok) r.error = p.error;
         }

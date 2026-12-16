@@ -78,6 +78,7 @@ struct Detector final : juce::Thread {
 struct Guide { juce::String title; bool open = false, watch = false; std::vector<std::pair<juce::String, juce::String>> steps; };
 const Guide* guideFor(const juce::String& id) {
     static const std::map<juce::String, Guide> g = {
+        // (the license and activation steps for REAPER and Soundly: 2026-12-08, version 0.1.4 beta)
         { "reaper", { "REAPER", false, false, { { "Open *REAPER* once", "Then quit it again. This creates your settings folder." },
                                                    { "Activate your REAPER license", "Your license is in your REAPER course on Moodle. Enter it in REAPER, it has to be activated after the installation." } } } },
         { "soundly", { "Soundly", false, false, { { "Open *Soundly*", "You find it with your other apps." },
@@ -106,6 +107,7 @@ juce::String tagsFor(const ItemDef& it) {
 
 // A REAPER config package (.ReaperConfigZip) that Assembler copied as a file: REAPER has to import it itself
 const FileDef* configZipOf(const ItemDef& it) {
+    // (since 2026-12-08, version 0.1.6 beta: it returns nothing, so the side panel's import steps no longer show)
     (void)it;   // Assembler puts the configuration into REAPER itself now: nothing to import by hand
     return nullptr;
 }
@@ -212,8 +214,10 @@ void MainComponent::detect() {
     });
 }
 
-// when Assembler opens nothing is ticked (Bernd, 2026-12-14): the user picks by hand, or with Update all / Install all;
-// what the user ticked or unticked stays as it is
+// when Assembler opens nothing is ticked (Bernd, 2026-12-14, PR #8, version 0.1.17 beta): the user picks by hand, or with
+// Update all / Install all; what the user ticked or unticked stays as it is.
+// History: before, every item that needed installing was ticked. PR #6 (same day) let the user untick and remembered
+// that across restarts (setting picks.off); PR #8 dropped that memory, since nothing is ticked at start any more.
 void MainComponent::recomputeDefaults() {
     for (auto i : allItems()) {
         const auto& it = snap.manifest.items[(size_t)i];
@@ -339,6 +343,7 @@ MainComponent::BarKind MainComponent::barKind() const {
 }
 
 // Bernd's message is about updates: it shows only while something is still to update on this computer
+// (Bernd's wish, 2026-12-14, PR #10: the bar showed even when everything was up to date)
 int MainComponent::updatesWaiting() const {
     int needed = 0;
     for (auto i : allItems()) { const auto s = rowState(snap.manifest.items[(size_t)i]); if (s.selectable && s.needed) needed++; }
@@ -346,6 +351,7 @@ int MainComponent::updatesWaiting() const {
 }
 
 // "Cancel" is remembered for this message; a new message (new id from the admin page) shows again
+// (2026-12-14, PR #10: the buttons are Update / Cancel, was "Later")
 juce::String MainComponent::messageKey() const {
     const auto& m = snap.manifest.message;
     return m.id.isNotEmpty() ? m.id : m.title;
@@ -479,10 +485,12 @@ MainComponent::RowState MainComponent::rowState(const ItemDef& it) const {
 
     // installed without Assembler (no record to compare with): up to date when it was put on this computer after
     // the newest file went online. (Older than that: Assembler can't tell, so it just says "Installed".)
+    // (2026-12-13, PR #1. Never a false "Update": when in doubt it says "Installed".)
     const bool installedAfterOnline = in->since != juce::Time() && r != nullptr && r->state == 1 && r->fileDate != juce::Time()
                                       && in->since >= r->fileDate;
     const auto upToDate = [&] { s.status = "Up to date"; s.statusColour = p.green; s.check = true; return s; };
-    // installed, but Assembler can't tell whether it is the newest: green as well (Bernd: everything that is there is green)
+    // installed, but Assembler can't tell whether it is the newest: green as well (Bernd: everything that is there is green;
+    // 2026-12-14, PR #8 - before, it was grey, e.g. Kilohearts)
     const auto installedHere = [&] { s.status = "Installed"; s.statusColour = p.green; s.check = true; return s; };
 
     bool update = false;
@@ -963,7 +971,7 @@ void MainComponent::sideContent(juce::Graphics* g) {
         for (int i = 0; i < 4; i++) add({ px + (int)(i * segW), y, (int)segW, 30 }, scopeBtn, i);
         y += 30 + 14;
     } else y += 18;
-    // "Untick all" on the right of the title, while something is picked
+    // "Untick all" on the right of the title, while something is picked (2026-12-14, PR #6)
     if (choosing && n > 0) {
         const juce::String ul = "Untick all";
         const int uw = (int)textW(L.sans(12.0f, 700), ul) + 8;
@@ -977,7 +985,9 @@ void MainComponent::sideContent(juce::Graphics* g) {
         y += (int)para(g, ttl, 17.0f, p.ink, (float)px, (float)y, (float)(pw - uw - 8), true) + 3;
     } else y += (int)para(g, ttl, 17.0f, p.ink, (float)px, (float)y, (float)pw, true) + 3;
     y += (int)para(g, lead, 12.5f, p.sub, (float)px, (float)y, (float)pw) + 12;
-    // after errors: the log box, right under the title. Red, and blinking a few times, only for serious problems
+    // after errors: the log box, right under the title. Red, and blinking a few times, only for serious problems.
+    // Why: PR #5 (2026-12-14, version 0.1.14 beta) added it so support gets the log; Bernd found the blinking distracting,
+    // so PR #7 (same day, 0.1.16 beta) keeps it red and blinking only for serious failures, about 6 seconds.
     const bool logBox = mode == finished && failed > 0;
     const bool serious = logBox && seriousFailures() > 0;
     const juce::String logText = savedLog.existsAsFile() ? "Saved: " + savedLog.getFileName() : "To " + juce::String(kSupport);
@@ -1045,7 +1055,7 @@ void MainComponent::sideContent(juce::Graphics* g) {
                     g->setColour(p.line); g->drawRoundedRectangle(r.toFloat().reduced(0.6f), 8.0f, 1.2f);
                     g->setColour(p.ink.withMultipliedAlpha(hoverKind == updKeys ? 0.8f : 1.0f));
                     g->setFont(L.sans(13.5f, 700));
-                    // up to date: the button puts the same shortcuts in again, so it says so
+                    // up to date: the button puts the same shortcuts in again, so it says so (2026-12-14, PR #10)
                     bool keysNew = false;
                     for (auto i : shortcutItems()) keysNew = keysNew || rowState(snap.manifest.items[(size_t)i]).needed;
                     g->drawText(keysNew ? "Update shortcuts now" : "Reinstall shortcuts", r, juce::Justification::centred, false);
@@ -1231,7 +1241,7 @@ void MainComponent::sideContent(juce::Graphics* g) {
             const float th = para(nullptr, title, 13.0f, p.ink, 0, 0, (float)(pw - 32));
             const float dh = detail.isEmpty() ? 0.0f : para(nullptr, detail, 12.0f, p.sub, 0, 0, (float)(pw - 32));
             const int h = juce::jmax(22, (int)(th + dh)) + 10;
-            // (only a list to read: a click doesn't tick a step, Bernd 2026-12-14)
+            // (only a list to read: a click doesn't tick a step, Bernd 2026-12-14, PR #11 - a step turned green when clicked)
             if (g == nullptr) stepKeys.push_back(key);
             else {
                 const juce::Rectangle<float> c((float)px, (float)cy + 5, 22, 22);
@@ -1348,6 +1358,8 @@ void MainComponent::sideContent(juce::Graphics* g) {
 
 // ---- the "Almost done" note after a run ---------------------------------------------------------------------------------
 
+// Why (Bernd's wish, 2026-12-14, PR #9, version 0.1.18 beta): before, this was the grey system alert "Almost done. Please
+// do this now" with a warning icon. Now a card in Assembler's own look. Also shown after removing (2026-12-14, PR #11).
 // the layer that carries the note: over everything, takes the mouse and the keys until "OK, I will"
 struct NoteLayer final : juce::Component {
     explicit NoteLayer(MainComponent& o) : m(o) { setWantsKeyboardFocus(true); }
@@ -1645,6 +1657,7 @@ void MainComponent::mouseUp(const juce::MouseEvent& e) {
             else if (mode == finished) {
                 // back to the list: what the user picked stays picked (what is installed now drops out by itself),
                 // what they left out stays out - also after a step that didn't work
+                // (2026-12-14, PR #6: before, back to the list and the refresh button ticked every needed item again)
                 mode = picking; runStatus.clear(); runQueue.clear(); doneKeys.clear(); rmTicked.clear();
                 scope = selScope; sideScrollY = 0; runUninstall = false;
                 recomputeDefaults(); relayout();
@@ -1673,6 +1686,7 @@ void MainComponent::mouseUp(const juce::MouseEvent& e) {
             if (f.isDirectory()) f.revealToUser(); else logFile().revealToUser();
             break;
         }
+        // (no longer reached since 2026-12-14, PR #11: the steps have no click area any more; see the step lambda)
         case stepBtn:
             if (idx >= 0 && idx < (int)stepKeys.size()) { const auto k = stepKeys[(size_t)idx]; doneKeys[k] = !(doneKeys.count(k) && doneKeys[k]); repaint(); }
             break;
@@ -1830,6 +1844,7 @@ void MainComponent::startRun(bool uninstall) {
     if (pl.backup) {
         // the student asked for a backup (or is removing things): they say where it goes (the folder used last time is
         // offered first). Without "Back up my REAPER settings first" ticked there is no backup and no question.
+        // (asking for the folder: 2026-12-09, version 0.1.8 beta; no question without the tick: 2026-12-14, PR #10)
         const juce::File last(settings().getValue("backup.dir", ""));
         const juce::File docs = juce::File::getSpecialLocation(juce::File::userDocumentsDirectory);
         const juce::File start = last.isDirectory() ? last : docs;
@@ -1902,6 +1917,7 @@ void MainComponent::runFinished() {
 int MainComponent::seriousFailures() const {
     // what a student fixes alone (Assembler already says how): no internet, a broken download, REAPER still open,
     // admin rights, removing an app in Windows Settings. Everything else is a case for support.
+    // (2026-12-14, PR #7: Bernd wants the log box calm for problems the student can fix alone)
     int n = 0;
     for (auto& [id, st] : runStatus) {
         if (st.phase != ItemStatus::failed) continue;
@@ -1952,6 +1968,7 @@ void MainComponent::saveLogAs() {
 void MainComponent::mailLogToSupport() {
     // a mail link can't carry a file: Assembler saves the log on the desktop, shows it, and opens a prepared mail;
     // the student drags the file into the mail. The mail also carries the last lines of the log, in case they forget.
+    // (2026-12-14, PR #5, version 0.1.14 beta)
     if (!savedLog.existsAsFile()) {
         const auto f = logCopyName();
         if (writeLogCopy(f)) savedLog = f;
