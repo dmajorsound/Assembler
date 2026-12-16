@@ -77,6 +77,8 @@ jobs:
   macos:
     name: macOS (Apple Silicon + Intel)
     needs: checks
+    # Why (2026-12-14, PR #12): the 0.1.19 beta release build failed three times, because GitHub had no free
+    # macos-15-intel runner ("not acquired"). Bernd chose Apple Silicon on the decision card; lipo checks it stays universal.
     runs-on: macos-15   # Apple Silicon; builds the universal app (arm64 + x86_64). GitHub often had no free Intel runner.
     steps:
       - uses: actions/checkout@v4

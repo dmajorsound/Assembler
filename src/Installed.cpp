@@ -164,6 +164,9 @@ static bool appsListEntry(const juce::String& name, juce::String& version, juce:
 
 // ---- when something was installed ---------------------------------------------------------------------------------
 
+// Why (2026-12-13, PR #1): Kilohearts, Place it, Shape it, Soundly and SWS installed without Assembler showed a grey
+// "Installed". Bernd wants every up-to-date item green, so Assembler compares this time with when the newest file went
+// online. Known limit: Windows keeps a file's first creation date, so an update made outside Assembler may not count.
 juce::Time installTime(const juce::File& f) {
     if (!f.exists()) return {};
 #if JUCE_MAC
@@ -228,6 +231,7 @@ static InstalledInfo detectKnown(const KnownTool& o) {
     return r;
 }
 
+// (2026-12-07, version 0.1.1 beta: Place it and Shape it are found by the name of their plug-ins)
 // A plug-in of another vendor: the hint "plugin Place it" matches any plug-in file in the usual folders whose name contains
 // those words (spaces, dashes and case ignored). Used for items without a known file name.
 juce::Array<juce::File> pluginsByName(const juce::String& hint, juce::StringArray* formats) {
@@ -273,6 +277,7 @@ InstalledInfo detectInstalled(const ItemDef& it, const KnownTool* known) {
     if (it.isFiles()) {
         // Bernd's files: there when Assembler copied them and they are still in place (a configuration package
         // goes into REAPER's own files, so the record of it is enough - also one written by Assembler 0.1.10 and older)
+        // (2026-12-13, PR #1, bug: the config package showed "Not installed" after it was installed)
         bool config = !r.record.configs.isEmpty();
         for (auto& f : it.files) config = config || f.name.endsWithIgnoreCase(".ReaperConfigZip");
         bool all = r.record.exists && (!r.record.files.isEmpty() || config);
@@ -327,6 +332,7 @@ InstalledInfo detectInstalled(const ItemDef& it, const KnownTool* known) {
             return r;
         }
         // the Kilohearts Installer may be deleted after use: its plug-in folder then shows that Kilohearts is installed
+        // (2026-12-07, in version 0.1.2 beta)
         if (it.id == "kilohearts") {
             juce::Array<juce::File> got;
             for (bool user : { false, true })

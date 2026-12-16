@@ -8,6 +8,7 @@ namespace ada {
 // Where the newest Assembler release comes from, in this order. All three answer in the shape of GitHub's API
 // ("tag_name", "html_url", "assets"). GitHub's API allows only 60 requests an hour per internet connection (a whole
 // school shares one), so it is the last resort: the first two are plain files that have no such limit.
+// (2026-12-10: dmajorsound.com and Collector's versions branch first, GitHub's API last)
 static const char* kSources[] = {
     "https://dmajorsound.com/software/dl.php?t=assembler&info=release",
     "https://raw.githubusercontent.com/dmajorsound/Collector/versions/releases/Assembler.json",

@@ -34,7 +34,9 @@ juce::String downloadName(const PlanItem& it) {
 // Alfred 0.55 works in real time only: its offline Enhance models Restore and Sidon are gone. Alfred 0.54 and older put
 // them next to the neural engine (macOS: /Library/Application Support/dmajorsound/Alfred, Windows: ProgramData\dmajorsound\Alfred),
 // and on a Mac Assembler installed them too (a choice Assembler doesn't name keeps the installer's default, which was "on").
-// Bernd decided (December 2026): once Alfred 0.55 or newer is installed, Assembler deletes the old model files.
+// Bernd decided (2026-12-13, PR #3, version 0.1.12 beta): once Alfred 0.55 or newer is installed, Assembler deletes the
+// old model files. Same day, after a look at Alfred 0.55's own installer (which already removes most of them): Assembler
+// looks first, deletes only what is left and writes into the log what it removed.
 static const char* const kOldEnhanceFiles[] = { "restore.fp16.onnx", "restore-LICENSE-OpenRAIL.txt", "ENHANCE-NOTICES.txt",
                                                 "sidon-predictor.onnx", "sidon-vocoder.onnx", "Sidon-LICENSE-MIT.txt" };
 
@@ -105,6 +107,8 @@ void Runner::run() {
         if (zip.existsAsFile()) set("backup", ItemStatus::done, 1.0, "Saved in " + plan.backupDir.getFileName());
         else if (err == "nothing to back up" || err.startsWith("REAPER's folder")) set("backup", ItemStatus::done, 1.0, "Nothing to back up yet");
         else {
+            // Why (2026-12-09, version 0.1.8 beta): the student picks the backup folder before the run; nothing is written into
+            // REAPER's own folder for backups any more. Without the backup tick there is no backup at all (2026-12-14, PR #10).
             // without a backup, Bernd's files don't go in: the student's settings stay as they are
             set("backup", ItemStatus::failed, 0, "The backup didn't work: " + err);
             for (auto& it : plan.items) if (it.item.isFiles()) set(it.item.id, ItemStatus::cancelled, 0, "Not copied: the backup didn't work");
@@ -301,11 +305,14 @@ void Runner::uninstallItem(PlanItem& it) {
         } else if (it.known.file.isNotEmpty()) targets.add(expandPath(it.known.file));
     }
     for (auto& f : rec.files) targets.addIfNotAlreadyThere(juce::File(f));
+    // (2026-12-08, version 0.1.3 beta: so that removing Place it, Shape it, Kilohearts and TDR Nova also takes their
+    // plug-ins; Assembler knows no file names for them)
     // another vendor's plug-ins (hint "plugin Place it"): every plug-in file with that name in the usual folders
     if (!it.isKnown && !it.item.isFiles() && it.item.detectId.startsWithIgnoreCase("plugin "))
     {
         const juce::String hint = it.item.detectId.fromFirstOccurrenceOf("plugin ", false, true);
         for (auto& f : pluginsByName(hint)) targets.addIfNotAlreadyThere(f);
+        // (AAX: none on install, removed on uninstall - since 2026-12-08, version 0.1.4 beta)
         for (auto& f : aaxByName(hint)) targets.addIfNotAlreadyThere(f);   // (Pro Tools versions come out too)
     }
     // Kilohearts: its plug-ins sit in their own folder inside the plug-in folders (the installer app itself is handled below)
@@ -369,6 +376,7 @@ void Runner::uninstallItem(PlanItem& it) {
     set(id, ItemStatus::done, 1.0, removed > 0 ? juce::String("Removed") : juce::String("Nothing to remove"));
 }
 
+// Why (2026-12-08, version 0.1.6 beta): before, the student had to import the package in REAPER by hand.
 // ---- REAPER configuration (.ReaperConfigZip): put straight into REAPER's folder, so nobody has to import it -------------
 
 namespace {
@@ -414,9 +422,13 @@ void Runner::installFiles(PlanItem& it, const juce::File& dir) {
             if (reaperIsRunning()) { problem = "Quit REAPER first, then try again."; continue; }
             const juce::File rf = reaperFolder();
             const juce::File backup = plan.backupDir == juce::File() ? juce::File() : plan.backupDir.getChildFile("REAPER config files from " + juce::Time::getCurrentTime().formatted("%Y-%m-%d"));
+            // (2026-12-13, PR #1: the package's reaper-kb.ini is merged like Bernd's shortcut files, so "keep my own shortcuts"
+            // works for it too; before, it replaced the student's whole shortcut file)
             const ConfigResult cr = applyConfigZip(src, rf, backup, dir.getChildFile(id + "-config"), plan.keepOwnKeys, rec.kbLines);
             if (cr.problem.isNotEmpty()) { problem = cr.problem; continue; }
-            // remembered, so the row shows "Up to date" next time (the files themselves stay when the item is removed)
+            // remembered, so the row shows "Up to date" next time (the files themselves stay when the item is removed).
+            // Why (2026-12-13, PR #1, bug): without this record the row stayed "Not installed", and Install again
+            // overwrote reaper.ini every time.
             next.configs.add(f.name);
             if (cr.kbMerged) { if (kbSet) next.kbLines.mergeArray(cr.kbWritten); else next.kbLines = cr.kbWritten; kbSet = true; }
             logLine(id + ": " + juce::String(cr.taken) + " configuration files put into " + rf.getFullPathName() + (backup.isDirectory() ? " (your old ones: " + backup.getFullPathName() + ")" : ""));
@@ -554,7 +566,9 @@ void Runner::readStatusFile(const juce::File& f, const std::vector<PlanItem*>& i
 
 // ---- macOS: the install script (built on every system, so the Linux test can check it) ----------------------------
 
-// The choices file for `installer -applyChoiceChangesXML`: every choice the tool's installer has, on or off.
+// The choices file for `installer -applyChoiceChangesXML`: the choices collector_tools.json names for the tool (its formats
+// and "always"), on or off. Careful (found 2026-12-13, PR #3): a choice that isn't listed here keeps the installer's own
+// default. That is how Macs got Alfred's Enhance models up to Alfred 0.54 (see kOldEnhanceFiles).
 static bool writeChoices(const PlanItem& it, const juce::File& f) {
     juce::String x = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
                      "<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n"
@@ -571,6 +585,9 @@ static bool writeChoices(const PlanItem& it, const juce::File& f) {
 // has one) can't be mounted without someone answering it, and answering by script isn't reliable on every macOS. So the
 // first try gets no answer at all; when it fails, a plain copy of the image without the agreement is made next to the
 // mount folder and mounted instead (the way Homebrew does it). Every step that fails is written to the log.
+// Why (2026-12-14, PR #4, bug): a REAPER update on Bernd's Mac failed with "The download couldn't be opened". The old
+// script piped `yes` into hdiutil to answer the agreement and hid hdiutil's messages (-quiet), so the log said nothing.
+// First released in version 0.1.13 beta.
 static const char* kMountDmg =
     "mount_dmg() {\n"
     "  if /usr/bin/hdiutil attach -nobrowse -noautoopen -noverify -readonly -mountpoint \"$2\" \"$1\" < /dev/null >> \"$L\" 2>&1; then return 0; fi\n"
