@@ -35,6 +35,57 @@ static bool appleSilicon() {
 #endif
 }
 
+// A Mac program file's header: 1 = it runs on the Apple chip (arm64 alone or universal), 0 = Intel only (x86_64),
+// -1 = can't tell. Universal files list one entry per chip (20 bytes, or 32 in the 64-bit form), big-endian.
+int Catalog::machoChip(const void* data, size_t n) {
+    const auto* b = static_cast<const uint8_t*>(data);
+    const auto be = [&](size_t o) { return o + 4 <= n ? (uint32_t(b[o]) << 24 | uint32_t(b[o + 1]) << 16 | uint32_t(b[o + 2]) << 8 | b[o + 3]) : 0u; };
+    const auto le = [&](size_t o) { return o + 4 <= n ? (uint32_t(b[o + 3]) << 24 | uint32_t(b[o + 2]) << 16 | uint32_t(b[o + 1]) << 8 | b[o]) : 0u; };
+    constexpr uint32_t arm64 = 0x0100000c, x86_64 = 0x01000007;
+    if (n < 8) return -1;
+    const uint32_t magic = be(0);
+    if (magic == 0xcafebabe || magic == 0xcafebabf) {
+        const size_t entry = magic == 0xcafebabe ? 20 : 32;
+        const uint32_t count = juce::jmin(be(4), 8u);
+        bool hasArm = false, hasIntel = false;
+        for (uint32_t i = 0; i < count; i++) { const uint32_t c = be(8 + i * entry); hasArm |= c == arm64; hasIntel |= c == x86_64; }
+        return hasArm ? 1 : hasIntel ? 0 : -1;
+    }
+    if (magic == 0xcffaedfe) {   // one chip only (64-bit, stored little-endian)
+        const uint32_t c = le(4);
+        return c == arm64 ? 1 : c == x86_64 ? 0 : -1;
+    }
+    return -1;
+}
+
+// Why (2026-12-21, ReaPack wish; Bernd: "wichtig ist, dass die richtige Version ARM/Intel installiert wird"): a REAPER
+// extension must match the REAPER that loads it, not only the chip. On a Mac with an Apple chip, a REAPER that is
+// Intel-only (an old download, or REAPER64.app) runs through Rosetta and can only load the Intel (x86_64) file.
+// Assembler looks into REAPER's program file (Mach-O header): Intel-only -> x86_64, universal or Apple chip -> arm64.
+// No REAPER yet: arm64, because Assembler installs the universal REAPER. (Not handled: a universal REAPER that the
+// student set to "Open using Rosetta" in the Finder - that setting can't be read reliably.)
+// true when this Mac's REAPER runs on the Apple chip (false on Intel Macs and with an Intel-only REAPER)
+[[maybe_unused]] static bool reaperRunsOnArm() {
+    if (!appleSilicon()) return false;
+#if JUCE_MAC
+    const juce::File home = juce::File::getSpecialLocation(juce::File::userHomeDirectory);
+    for (auto base : { juce::File("/Applications"), home.getChildFile("Applications") })
+        for (auto name : { "REAPER.app", "REAPER64.app" }) {
+            const juce::File macos = base.getChildFile(name).getChildFile("Contents/MacOS");
+            if (!macos.isDirectory()) continue;
+            for (auto& exe : macos.findChildFiles(juce::File::findFiles, false, "REAPER*")) {
+                juce::FileInputStream in(exe);
+                if (!in.openedOk()) continue;
+                juce::MemoryBlock head;
+                in.readIntoMemoryBlock(head, 8 + 32 * 8);
+                const int chip = Catalog::machoChip(head.getData(), head.getSize());
+                if (chip >= 0) return chip == 1;
+            }
+        }
+#endif
+    return true;
+}
+
 static juce::String str(const juce::var& v, const char* key) { return v[key].toString().trim(); }
 static bool flag(const juce::var& v, const char* key, bool def) { return v.hasProperty(key) ? (bool)v[key] : def; }
 
@@ -440,7 +491,9 @@ static Remote fetchSws(const ItemDef& it, const Cancelled& cancelled) {
 #if JUCE_WINDOWS
     const juce::String link = linkEndingWith(body, "-Windows-x64.exe");
 #elif JUCE_MAC
-    const juce::String link = appleSilicon() ? linkEndingWith(body, "-Darwin-arm64.dmg") : linkEndingWith(body, "-Darwin-x86_64.dmg");
+    // (2026-12-21: by the REAPER that will load it, not only by the chip - see reaperRunsOnArm)
+    const bool arm = reaperRunsOnArm();
+    const juce::String link = arm ? linkEndingWith(body, "-Darwin-arm64.dmg") : linkEndingWith(body, "-Darwin-x86_64.dmg");
 #elif defined(__aarch64__) || defined(__arm64__)
     const juce::String link = linkEndingWith(body, "-Darwin-arm64.dmg");
 #else
@@ -453,6 +506,9 @@ static Remote fetchSws(const ItemDef& it, const Cancelled& cancelled) {
     r.asset = link;
     r.page = "https://www.sws-extension.org/";
     r.state = 1;
+#if JUCE_MAC
+    r.stamp = juce::String("platform ") + (arm ? "darwin-arm64" : "darwin64");
+#endif
     // (2026-12-13, PR #1: SWS installed without Assembler showed a grey "Installed"; Bernd wants every up-to-date item green)
     // when the newest version went online: an SWS that someone installed after that is up to date
     if (auto p = probe(link, 8000, cancelled); p.ok) { r.fileDate = p.modified; if (p.size > 0) r.size = p.size; }
@@ -511,7 +567,7 @@ static Remote fetchFromReaPackIndex(const juce::StringArray& urls, const juce::S
 #if JUCE_WINDOWS
     const juce::String platform = "win64";
 #elif JUCE_MAC
-    const juce::String platform = appleSilicon() ? "darwin-arm64" : "darwin64";
+    const juce::String platform = reaperRunsOnArm() ? "darwin-arm64" : "darwin64";
 #elif defined(__aarch64__) || defined(__arm64__)
     const juce::String platform = "darwin-arm64";
 #else
@@ -523,6 +579,9 @@ static Remote fetchFromReaPackIndex(const juce::StringArray& urls, const juce::S
     r.asset = link;
     r.page = page;
     r.state = 1;
+    // which file it is: remembered after the install, so that a change (e.g. an Intel REAPER replaced by the universal one)
+    // shows "Update" and brings the matching file
+    r.stamp = "platform " + platform;
     // when the version went online: one installed after that (by hand or through ReaPack itself) counts as up to date
     r.fileDate = juce::Time::fromISO8601(time);
     if (auto p = probe(link, 8000, cancelled); p.ok && p.size > 0) r.size = p.size;

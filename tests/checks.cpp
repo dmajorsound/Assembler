@@ -292,6 +292,15 @@ int main(int argc, char** argv) {
         expect(ada::Catalog::readReaPackIndex(xml, "ReaPack.ext", "darwin64", v, l, t) && l.endsWith("x86_64.dylib"), "ReaPack: Intel Mac gets x86_64");
         expect(!ada::Catalog::readReaPackIndex(xml, "Other.ext", "win64", v, l, t), "ReaPack: a package that isn't in the list");
         expect(!ada::Catalog::readReaPackIndex("<html>not a list</html>", "ReaPack.ext", "win64", v, l, t), "ReaPack: a web page instead of the list");
+        // which REAPER is on a Mac: the file to pick depends on it (Intel-only REAPER on an Apple chip -> the Intel file)
+        const uint8_t armThin[] = { 0xcf, 0xfa, 0xed, 0xfe, 0x0c, 0x00, 0x00, 0x01 };
+        const uint8_t intelThin[] = { 0xcf, 0xfa, 0xed, 0xfe, 0x07, 0x00, 0x00, 0x01 };
+        const uint8_t universal[] = { 0xca, 0xfe, 0xba, 0xbe, 0, 0, 0, 2,  1, 0, 0, 7, 0, 0, 0, 3, 0, 0, 0x40, 0, 0, 0, 0, 0, 0, 0, 0, 14,
+                                      1, 0, 0, 12, 0, 0, 0, 0, 0, 0, 0x80, 0, 0, 0, 0, 0, 0, 0, 0, 14 };
+        const uint8_t intelFat[] = { 0xca, 0xfe, 0xba, 0xbe, 0, 0, 0, 1,  1, 0, 0, 7, 0, 0, 0, 3, 0, 0, 0x40, 0, 0, 0, 0, 0, 0, 0, 0, 14 };
+        expect(ada::Catalog::machoChip(armThin, sizeof(armThin)) == 1 && ada::Catalog::machoChip(intelThin, sizeof(intelThin)) == 0
+               && ada::Catalog::machoChip(universal, sizeof(universal)) == 1 && ada::Catalog::machoChip(intelFat, sizeof(intelFat)) == 0
+               && ada::Catalog::machoChip("#!/bin/sh", 9) == -1, "Mac REAPER: Apple chip, Intel only, universal, not a program");
         bool fixed = false;
         for (auto& d : builtIn.items) fixed = fixed || (d.id == "reapack" && d.source == "reapack" && d.installType == "dylib");
         expect(fixed, "ReaPack: in the built-in list as an extension (dylib)");
