@@ -41,15 +41,16 @@ int main(int argc, char** argv) {
     it.push_back(mk("reaperconfig", "REAPER config", "Course settings", "REAPER", "config", "reaperblue", "files"));
     it.push_back(mk("reaperkeys", "REAPER shortcuts", "Film Sound keys and menus", "REAPER", "config", "reaperblue", "files"));
     { FileDef fd; fd.name = "Shortcuts.ReaperKeyMap"; fd.mode = "merge"; fd.target = "{REAPER}/KeyMaps"; it[3].files.push_back(fd); }
-    it.push_back(mk("soundly", "Soundly", "Sound library \xc2\xb7 free account", "Soundly", "app", "soundly", "url"));
-    it.push_back(mk("placeit", "Place it", "Soundly plug-in \xc2\xb7 free", "Soundly", "plugin", "soundlyplugins", "url"));
-    it.push_back(mk("shapeit", "Shape it", "Soundly plug-in \xc2\xb7 free", "Soundly", "plugin", "soundlyplugins", "url"));
-    it.push_back(mk("kilohearts", "Kilohearts", "Free plug-ins \xc2\xb7 needs account", "Plug-ins", "app", "kilohearts", "url"));
-    it.push_back(mk("tdrnova", "TDR Nova", "Dynamic EQ \xc2\xb7 free \xc2\xb7 Tokyo Dawn Labs", "Plug-ins", "plugin", "tdrnova", "url"));
-    it.push_back(mk("ahh", "Ahh!", "Room simulation, 5.1, Atmos", "Plug-ins", "plugin", "ahh", "github"));
-    it.push_back(mk("alfred", "Alfred", "Denoiser for dialogue", "Plug-ins", "plugin", "alfred", "github"));
-    it.push_back(mk("binocular", "Binocular", "Correlation and loudness", "Plug-ins", "plugin", "binocular", "github"));
-    it.push_back(mk("olaaf", "OLAAF", "AAF import for REAPER", "Tools", "extension", "olaaf", "github"));
+    // (2026-12-21, Bernd's wish) sections as in the manifest: Kilohearts, dmajorsound, Soundly tools, other plug-ins
+    it.push_back(mk("kilohearts", "Kilohearts", "Free plug-ins \xc2\xb7 you install them yourself", "Kilohearts", "app", "kilohearts", "url"));
+    it.push_back(mk("ahh", "Ahh!", "Room simulation, 5.1, Atmos", "dmajorsound", "plugin", "ahh", "github"));
+    it.push_back(mk("alfred", "Alfred", "Denoiser for dialogue", "dmajorsound", "plugin", "alfred", "github"));
+    it.push_back(mk("binocular", "Binocular", "Correlation and loudness", "dmajorsound", "plugin", "binocular", "github"));
+    it.push_back(mk("olaaf", "OLAAF", "AAF import for REAPER", "dmajorsound", "extension", "olaaf", "github"));
+    it.push_back(mk("soundly", "Soundly", "Sound library \xc2\xb7 free account", "Soundly tools", "app", "soundly", "url"));
+    it.push_back(mk("placeit", "Place it", "Soundly plug-in \xc2\xb7 free", "Soundly tools", "plugin", "soundlyplugins", "url"));
+    it.push_back(mk("shapeit", "Shape it", "Soundly plug-in \xc2\xb7 free", "Soundly tools", "plugin", "soundlyplugins", "url"));
+    it.push_back(mk("tdrnova", "TDR Nova", "Dynamic EQ \xc2\xb7 free \xc2\xb7 Tokyo Dawn Labs", "Other plug-ins", "plugin", "tdrnova", "url"));
     for (auto& d : it) {
         d.knownRepo = d.repo.fromFirstOccurrenceOf("/", false, false).toLowerCase();
         int sz = 0;
@@ -109,6 +110,16 @@ int main(int argc, char** argv) {
             shot(c, dir.getChildFile(juce::String("uptodate") + (dark ? "_dark" : "_light") + ".png"), 1.0f);
         }
         run("search", 1160, 732, M::picking, M::selScope, {}, {}, false, "eq", {}, dark);
+        // (2026-12-21) Kilohearts ticked: the side panel says the student installs the plug-ins in the Kilohearts Installer
+        {
+            Look::get().setMode(dark ? Look::dark : Look::light);
+            auto none = inst;
+            none["kilohearts"] = { false, {}, {}, {} };
+            MainComponent c(true);
+            c.setSize(1160, 732);
+            c.setTestState(s, none, M::picking, M::selScope, {}, {}, false, {}, { "kilohearts", "tdrnova" });
+            shot(c, dir.getChildFile(juce::String("pick_kilohearts") + (dark ? "_dark" : "_light") + ".png"), 1.0f);
+        }
         run("remove", 1160, 732, M::picking, M::rmScope, {}, {}, false, {}, { "ahh", "alfred" }, dark);
         run("confirm", 1160, 732, M::confirm, M::rmScope, {}, {}, true, {}, { "ahh", "alfred" }, dark);
         std::map<juce::String, ItemStatus> rs;
@@ -132,6 +143,20 @@ int main(int argc, char** argv) {
             c.setTestState(s, inst, M::after, M::selScope, ns, q, false, {}, {});
             c.setTestNote();
             shot(c, dir.getChildFile(juce::String(k == 0 ? "note_plugins" : "note_full") + (dark ? "_dark" : "_light") + ".png"), 1.0f);
+        }
+        // (2026-12-21) a run with only updates on a computer that has the Kilohearts Installer: Assembler opened it,
+        // the note and the side panel show its steps first
+        for (int k = 0; k < 2; k++) {
+            Look::get().setMode(dark ? Look::dark : Look::light);
+            MainComponent c(true);
+            c.setSize(1160, 732);
+            std::map<juce::String, ItemStatus> ns;
+            std::vector<juce::String> q { "ahh", "alfred" };
+            for (auto& id : q) ns[id] = { ItemStatus::done, 1.0, {} };
+            c.setTestState(s, inst, M::after, M::selScope, ns, q, false, {}, {});
+            c.setTestKilohearts(true);
+            if (k == 1) c.setTestNote();
+            shot(c, dir.getChildFile(juce::String(k == 0 ? "kilohearts_side" : "kilohearts_note") + (dark ? "_dark" : "_light") + ".png"), 1.0f);
         }
         // after removing: the side panel alone, and with the note over it (REAPER shortcuts and two plug-ins removed)
         for (int k = 0; k < 2; k++) {

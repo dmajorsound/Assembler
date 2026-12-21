@@ -78,10 +78,187 @@
       "rev": 0
     },
     {
+      "id": "kilohearts",
+      "name": "Kilohearts",
+      "what": "Free plug-ins · you install them yourself",
+      "group": "Kilohearts",
+      "kind": "app",
+      "icon": "icons/kilohearts.png",
+      "manual": "https://kilohearts.com/faq/how_do_i_download_and_install_the_plugins",
+      "visible": true,
+      "preselect": true,
+      "platforms": {
+        "mac": true,
+        "win": true
+      },
+      "formats": {
+        "vst3": false,
+        "au": false,
+        "clap": false
+      },
+      "source": {
+        "type": "url",
+        "detect": "auto",
+        "version": "",
+        "mac": "https://kilohearts.com/data/install/_/mac",
+        "win": "https://kilohearts.com/data/install/_/win"
+      },
+      "install": {
+        "macType": "dmg",
+        "winType": "exe",
+        "winArgs": "",
+        "admin": false,
+        "detectMac": "Kilohearts Installer",
+        "detectWin": "Kilohearts"
+      },
+      "files": [],
+      "rev": 0
+    },
+    {
+      "id": "ahh",
+      "name": "Ahh!",
+      "what": "Room simulation · stereo, 5.1, Dolby Atmos",
+      "group": "dmajorsound",
+      "kind": "plugin",
+      "icon": "icons/ahh.png",
+      "manual": "https://dmajorsound.com/software/ahh/manual.html",
+      "visible": true,
+      "preselect": true,
+      "platforms": {
+        "mac": true,
+        "win": true
+      },
+      "formats": {
+        "vst3": true,
+        "au": true,
+        "clap": true
+      },
+      "source": {
+        "type": "github",
+        "repo": "dmajorsound/Ahhh",
+        "channel": "latest"
+      },
+      "install": {
+        "macType": "dmg",
+        "winType": "exe",
+        "winArgs": "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART",
+        "admin": true,
+        "detectMac": "",
+        "detectWin": ""
+      },
+      "files": [],
+      "rev": 0
+    },
+    {
+      "id": "alfred",
+      "name": "Alfred",
+      "what": "Denoiser",
+      "group": "dmajorsound",
+      "kind": "plugin",
+      "icon": "icons/alfred.png",
+      "manual": "https://dmajorsound.com/software/alfred/manual.html",
+      "visible": true,
+      "preselect": true,
+      "platforms": {
+        "mac": true,
+        "win": true
+      },
+      "formats": {
+        "vst3": true,
+        "au": true,
+        "clap": true
+      },
+      "source": {
+        "type": "github",
+        "repo": "dmajorsound/Alfred-Denoiser",
+        "channel": "latest"
+      },
+      "install": {
+        "macType": "dmg",
+        "winType": "exe",
+        "winArgs": "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART",
+        "admin": true,
+        "detectMac": "",
+        "detectWin": ""
+      },
+      "files": [],
+      "rev": 0
+    },
+    {
+      "id": "binocular",
+      "name": "Binocular",
+      "what": "Correlation & loudness",
+      "group": "dmajorsound",
+      "kind": "plugin",
+      "icon": "icons/binocular.png",
+      "manual": "https://dmajorsound.com/software/binocular/manual.html",
+      "visible": true,
+      "preselect": true,
+      "platforms": {
+        "mac": true,
+        "win": true
+      },
+      "formats": {
+        "vst3": true,
+        "au": true,
+        "clap": true
+      },
+      "source": {
+        "type": "github",
+        "repo": "dmajorsound/Binocular",
+        "channel": "latest"
+      },
+      "install": {
+        "macType": "dmg",
+        "winType": "exe",
+        "winArgs": "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART",
+        "admin": true,
+        "detectMac": "",
+        "detectWin": ""
+      },
+      "files": [],
+      "rev": 0
+    },
+    {
+      "id": "olaaf",
+      "name": "OLAAF",
+      "what": "AAF import for REAPER",
+      "group": "dmajorsound",
+      "kind": "extension",
+      "icon": "icons/olaaf.png",
+      "manual": "https://dmajorsound.com/software/olaaf/manual.html",
+      "visible": true,
+      "preselect": true,
+      "platforms": {
+        "mac": true,
+        "win": true
+      },
+      "formats": {
+        "vst3": false,
+        "au": false,
+        "clap": false
+      },
+      "source": {
+        "type": "github",
+        "repo": "dmajorsound/OLAAF",
+        "channel": "latest"
+      },
+      "install": {
+        "macType": "dmg",
+        "winType": "exe",
+        "winArgs": "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART",
+        "admin": true,
+        "detectMac": "",
+        "detectWin": ""
+      },
+      "files": [],
+      "rev": 0
+    },
+    {
       "id": "soundly",
       "name": "Soundly",
       "what": "Sound library · free account",
-      "group": "Soundly",
+      "group": "Soundly tools",
       "kind": "app",
       "icon": "icons/soundly.png",
       "manual": "https://getsoundly.com/support/",
@@ -119,7 +296,7 @@
       "id": "soundly-place-it",
       "name": "Place it",
       "what": "Soundly plug-in · free",
-      "group": "Soundly",
+      "group": "Soundly tools",
       "kind": "plugin",
       "icon": "icons/soundlyplugins.png",
       "manual": "https://getsoundly.com/tools",
@@ -156,7 +333,7 @@
       "id": "soundly-shape-it",
       "name": "Shape it",
       "what": "Soundly plug-in · free",
-      "group": "Soundly",
+      "group": "Soundly tools",
       "kind": "plugin",
       "icon": "icons/soundlyplugins.png",
       "manual": "https://getsoundly.com/tools",
@@ -190,47 +367,10 @@
       "rev": 0
     },
     {
-      "id": "kilohearts",
-      "name": "Kilohearts",
-      "what": "Free plug-ins · needs account",
-      "group": "Plug-ins",
-      "kind": "app",
-      "icon": "icons/kilohearts.png",
-      "manual": "https://kilohearts.com/faq/how_do_i_download_and_install_the_plugins",
-      "visible": true,
-      "preselect": true,
-      "platforms": {
-        "mac": true,
-        "win": true
-      },
-      "formats": {
-        "vst3": false,
-        "au": false,
-        "clap": false
-      },
-      "source": {
-        "type": "url",
-        "detect": "auto",
-        "version": "",
-        "mac": "https://kilohearts.com/data/install/_/mac",
-        "win": "https://kilohearts.com/data/install/_/win"
-      },
-      "install": {
-        "macType": "dmg",
-        "winType": "exe",
-        "winArgs": "",
-        "admin": false,
-        "detectMac": "Kilohearts Installer",
-        "detectWin": "Kilohearts"
-      },
-      "files": [],
-      "rev": 0
-    },
-    {
       "id": "tdrnova",
       "name": "TDR Nova",
       "what": "Dynamic EQ · free · Tokyo Dawn Labs",
-      "group": "Plug-ins",
+      "group": "Other plug-ins",
       "kind": "plugin",
       "icon": "icons/tdrnova.png",
       "manual": "https://www.tokyodawn.net/tdr-nova/",
@@ -259,146 +399,6 @@
         "admin": true,
         "detectMac": "plugin TDR Nova",
         "detectWin": "plugin TDR Nova"
-      },
-      "files": [],
-      "rev": 0
-    },
-    {
-      "id": "ahh",
-      "name": "Ahh!",
-      "what": "Room simulation · stereo, 5.1, Dolby Atmos",
-      "group": "Plug-ins",
-      "kind": "plugin",
-      "icon": "icons/ahh.png",
-      "manual": "https://dmajorsound.com/software/ahh/manual.html",
-      "visible": true,
-      "preselect": true,
-      "platforms": {
-        "mac": true,
-        "win": true
-      },
-      "formats": {
-        "vst3": true,
-        "au": true,
-        "clap": true
-      },
-      "source": {
-        "type": "github",
-        "repo": "dmajorsound/Ahhh",
-        "channel": "latest"
-      },
-      "install": {
-        "macType": "dmg",
-        "winType": "exe",
-        "winArgs": "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART",
-        "admin": true,
-        "detectMac": "",
-        "detectWin": ""
-      },
-      "files": [],
-      "rev": 0
-    },
-    {
-      "id": "alfred",
-      "name": "Alfred",
-      "what": "Denoiser",
-      "group": "Plug-ins",
-      "kind": "plugin",
-      "icon": "icons/alfred.png",
-      "manual": "https://dmajorsound.com/software/alfred/manual.html",
-      "visible": true,
-      "preselect": true,
-      "platforms": {
-        "mac": true,
-        "win": true
-      },
-      "formats": {
-        "vst3": true,
-        "au": true,
-        "clap": true
-      },
-      "source": {
-        "type": "github",
-        "repo": "dmajorsound/Alfred-Denoiser",
-        "channel": "latest"
-      },
-      "install": {
-        "macType": "dmg",
-        "winType": "exe",
-        "winArgs": "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART",
-        "admin": true,
-        "detectMac": "",
-        "detectWin": ""
-      },
-      "files": [],
-      "rev": 0
-    },
-    {
-      "id": "binocular",
-      "name": "Binocular",
-      "what": "Correlation & loudness",
-      "group": "Plug-ins",
-      "kind": "plugin",
-      "icon": "icons/binocular.png",
-      "manual": "https://dmajorsound.com/software/binocular/manual.html",
-      "visible": true,
-      "preselect": true,
-      "platforms": {
-        "mac": true,
-        "win": true
-      },
-      "formats": {
-        "vst3": true,
-        "au": true,
-        "clap": true
-      },
-      "source": {
-        "type": "github",
-        "repo": "dmajorsound/Binocular",
-        "channel": "latest"
-      },
-      "install": {
-        "macType": "dmg",
-        "winType": "exe",
-        "winArgs": "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART",
-        "admin": true,
-        "detectMac": "",
-        "detectWin": ""
-      },
-      "files": [],
-      "rev": 0
-    },
-    {
-      "id": "olaaf",
-      "name": "OLAAF",
-      "what": "AAF import for REAPER",
-      "group": "Tools",
-      "kind": "extension",
-      "icon": "icons/olaaf.png",
-      "manual": "https://dmajorsound.com/software/olaaf/manual.html",
-      "visible": true,
-      "preselect": true,
-      "platforms": {
-        "mac": true,
-        "win": true
-      },
-      "formats": {
-        "vst3": false,
-        "au": false,
-        "clap": false
-      },
-      "source": {
-        "type": "github",
-        "repo": "dmajorsound/OLAAF",
-        "channel": "latest"
-      },
-      "install": {
-        "macType": "dmg",
-        "winType": "exe",
-        "winArgs": "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART",
-        "admin": true,
-        "detectMac": "",
-        "detectWin": ""
       },
       "files": [],
       "rev": 0

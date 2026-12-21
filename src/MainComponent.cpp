@@ -86,13 +86,36 @@ const Guide* guideFor(const juce::String& id) {
         { "soundly", { "Soundly", false, false, { { "Open *Soundly*", "You find it with your other apps." },
                                                     { "Sign in with your Soundly account", "No account yet? Create a free one in the app." },
                                                     { "Activate Soundly with your code", "Your activation code is in your Soundly course on Moodle. Enter it after signing in. *Activate Soundly* in Assembler shows you how." } } } },
+        // Why (2026-12-21, Bernd's wish): Assembler installs only the Kilohearts Installer, the plug-ins come with the
+        // student's free Kilohearts account and only that installer can put them on the computer. Students didn't see
+        // this, so the first step says it plainly; the "Update" tab step is for runs where the plug-ins are already
+        // there (Kilohearts FAQ: "Run the Kilohearts Installer again to find any new versions under the Update tab").
         { "kilohearts", { "Kilohearts Installer", true, true,
-            { { "Sign in or create a free account", "Use your school e-mail." },
-              { "Choose *Kilohearts Essentials*", "The free bundle is enough for the course." },
-              { "Press *Install* and wait", "The installer sets everything up by itself." },
+            { { "Install the Kilohearts plug-ins yourself", "Assembler opened the *Kilohearts Installer* for you. It can't install the plug-ins itself: they come with your free Kilohearts account." },
+              { "Sign in or create a free account", "Use your school e-mail. The first time, Kilohearts sends you an e-mail to confirm this computer." },
+              { "Choose *Kilohearts Essentials* and install it", "The free bundle is enough for the course. Keep the plug-in folders the installer suggests, REAPER looks there." },
+              { "Already installed? Open the *Update* tab", "Quit REAPER first, then install the new versions there." },
               { "Come back to Assembler", "Assembler looks for the plug-ins and ticks this step." } } } } };
     const auto f = g.find(id);
     return f == g.end() ? nullptr : &f->second;
+}
+
+// Where the Kilohearts Installer app is, or an empty File when it isn't on this computer.
+// Why (2026-12-21, Bernd's wish): Assembler opens it by itself after every run on a computer that has it (see
+// runFinished), so it has to know whether it is there; before, only the "Open Kilohearts Installer" button used these paths.
+juce::File kiloheartsInstaller() {
+#if JUCE_MAC
+    for (auto base : { juce::File("/Applications"), juce::File::getSpecialLocation(juce::File::userHomeDirectory).getChildFile("Applications") }) {
+        const juce::File f = base.getChildFile("Kilohearts Installer.app");
+        if (f.isDirectory()) return f;
+    }
+#elif JUCE_WINDOWS
+    for (auto base : { juce::File::getSpecialLocation(juce::File::globalApplicationsDirectory), juce::File::getSpecialLocation(juce::File::userApplicationDataDirectory).getChildFile("Programs") }) {
+        const juce::File f = base.getChildFile("Kilohearts/Kilohearts Installer.exe");
+        if (f.existsAsFile()) return f;
+    }
+#endif
+    return {};
 }
 
 // extra words the search knows (besides name, what and category)
@@ -525,8 +548,9 @@ juce::String MainComponent::beforeText(const ItemDef& it) const {
     const bool present = iit != installed.end() && iit->second.present;
     if (it.isFiles()) return "Assembler saves a backup first (in a folder you choose), then copies the course files into REAPER.";
     if (it.installType == "dylib" || it.installType == "dll") return "Assembler copies it into your REAPER folder. Please quit REAPER first.";
-    if (it.id == "kilohearts") return win ? "Windows asks for permission. Then the Kilohearts Installer opens."
-                                          : "Your Mac asks for your password. Then the Kilohearts Installer opens.";
+    // (2026-12-21, Bernd's wish: say before the run that the plug-ins are installed by the student, not by Assembler)
+    if (it.id == "kilohearts") return juce::String(win ? "Windows asks for permission." : "Your Mac asks for your password.")
+                                      + " Then the Kilohearts Installer opens. In it you install the plug-ins yourself, Assembler shows you how.";
     if (it.isPlugin() && snap.knownFor(it) != nullptr)
         return present && iit->second.version.isNotEmpty() ? "Replaces your version " + shownVersion(iit->second.version) + ". Takes a few seconds."
                                                            : juce::String("Installs in a few seconds.");
@@ -1256,12 +1280,14 @@ void MainComponent::sideContent(juce::Graphics* g) {
             const auto f = runStatus.find(id);
             const ItemDef* it = itemOf(id);
             if (it == nullptr || f == runStatus.end() || f->second.phase != ItemStatus::done) continue;
-            if (!runUninstall && guideFor(id) != nullptr) guided.push_back(it);
+            if (!runUninstall && guideFor(id) != nullptr && (id != "kilohearts" || !khOpened)) guided.push_back(it);
             if (!runUninstall && it->isFiles() && configZipOf(*it) != nullptr) packs.push_back(it);
             if (it->isFiles() || it->installType == "dylib" || it->installType == "dll") rea = true;
             if (it->isPlugin()) scan = true;
         }
         if (scan) rea = true;   // new plug-ins: REAPER finds them when it starts again
+        // the Kilohearts steps come first: its installer is the window that just opened (2026-12-21, Bernd's wish)
+        if (khOpened && itemOf("kilohearts") != nullptr) guided.insert(guided.begin(), itemOf("kilohearts"));
         const auto step = [&](const juce::String& key, int number, const juce::String& title, const juce::String& detail, bool done) {
             const float th = para(nullptr, title, 13.0f, p.ink, 0, 0, (float)(pw - 32));
             const float dh = detail.isEmpty() ? 0.0f : para(nullptr, detail, 12.0f, p.sub, 0, 0, (float)(pw - 32));
@@ -1875,7 +1901,7 @@ void MainComponent::buildAfterNote() {
         const auto f = runStatus.find(id);
         const ItemDef* it = snap.item(id);
         if (f == runStatus.end() || f->second.phase != ItemStatus::done || it == nullptr) continue;
-        if (const Guide* gd = guideFor(id); gd != nullptr && !runUninstall) {
+        if (const Guide* gd = guideFor(id); gd != nullptr && !runUninstall && (id != "kilohearts" || !khOpened)) {
             noteGroups.push_back({ id, gd->title, gd->steps });
             // REAPER has its license already (from before, or entered in Assembler): no need to ask (2026-12-21, request)
             if (id == "reaper" && reaperActivated() && noteGroups.back().steps.size() > 1) noteGroups.back().steps.pop_back();
@@ -1883,6 +1909,9 @@ void MainComponent::buildAfterNote() {
         if (it->isFiles() || it->installType == "dylib" || it->installType == "dll") restart = true;
         if (it->isPlugin()) scanPlugins = true;
     }
+    // the Kilohearts Installer was opened after this run: its steps first, it is the window the student sees now
+    // (2026-12-21, Bernd's wish; also after runs that didn't install Kilohearts, e.g. only updates)
+    if (khOpened) if (const Guide* gd = guideFor("kilohearts"); gd != nullptr) noteGroups.insert(noteGroups.begin(), { "kilohearts", gd->title, gd->steps });
     if (restart || scanPlugins) {
         NoteGroup r { {}, "In REAPER", {} };
         if (runUninstall) {
@@ -2179,14 +2208,8 @@ void MainComponent::mouseUp(const juce::MouseEvent& e) {
             if (idx >= 0 && idx < (int)stepKeys.size()) { const auto k = stepKeys[(size_t)idx]; doneKeys[k] = !(doneKeys.count(k) && doneKeys[k]); repaint(); }
             break;
         case openGuide: {
-#if JUCE_MAC
-            juce::File("/Applications/Kilohearts Installer.app").startAsProcess();
-#elif JUCE_WINDOWS
-            for (auto base : { juce::File::getSpecialLocation(juce::File::globalApplicationsDirectory), juce::File::getSpecialLocation(juce::File::userApplicationDataDirectory).getChildFile("Programs") }) {
-                const juce::File f = base.getChildFile("Kilohearts/Kilohearts Installer.exe");
-                if (f.existsAsFile()) { f.startAsProcess(); break; }
-            }
-#endif
+            const juce::File f = kiloheartsInstaller();
+            if (f.exists()) f.startAsProcess();
             break;
         }
         case updNote:
@@ -2373,6 +2396,7 @@ void MainComponent::beginRun(bool uninstall, const juce::File& backupDir) {
     runUninstall = uninstall;
     doneKeys.clear();
     foundKilohearts = false;
+    khOpened = false;
     mode = running;
     runStatus.clear();
     sideScrollY = 0;
@@ -2394,6 +2418,16 @@ void MainComponent::runFinished() {
         if (f->second.phase == ItemStatus::done && it != nullptr)
             afterStuff = afterStuff || (!runUninstall && guideFor(id) != nullptr) || it->isFiles() || it->isPlugin() || it->installType == "dylib" || it->installType == "dll";
     }
+    // Why (2026-12-21, Bernd's wish): the Kilohearts plug-ins can only be installed and updated in the Kilohearts
+    // Installer, Assembler can't do it. So when the installer is on this computer, Assembler opens it after every run
+    // that went through (updates or installs, also when Kilohearts itself wasn't in the run), and the "Almost done"
+    // note shows the steps. Not after removing, and not after a run with errors: then the log and the fixes come first.
+    khOpened = false;
+    if (const ItemDef* kh = snap.item("kilohearts"); !runUninstall && bad == 0 && kh != nullptr && kh->here && kh->visible) {
+        const juce::File app = kiloheartsInstaller();
+        if (app.exists()) khOpened = app.startAsProcess();
+    }
+    if (khOpened) afterStuff = true;
     mode = bad > 0 || !afterStuff ? finished : after;
     logHandled = false; savedLog = juce::File();
     logBlinks = mode == finished && seriousFailures() > 0 ? 8 : 0;   // about 6 seconds, then the box stays still

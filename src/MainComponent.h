@@ -37,6 +37,7 @@ public:
                       const std::map<juce::String, ItemStatus>& run, const std::vector<juce::String>& queue, bool uninstall,
                       const juce::String& query, const std::set<juce::String>& ticks);
     void setTestNote() { buildAfterNote(); repaint(); }   // the "Almost done" note after a run
+    void setTestKilohearts(bool opened) { khOpened = opened; relayout(); }   // as if Assembler had opened the Kilohearts Installer
     // the help cards for the REAPER license and the Soundly code (kind: 1 REAPER license, 2 Soundly)
     void setTestHelp(int kind, const juce::String& pasted, int state, const juce::String& error);
     void setTestLicensed(bool on) { testLicensed = on ? 1 : 0; relayout(); }
@@ -182,6 +183,7 @@ private:
     juce::String runLine;
     std::map<juce::String, bool> doneKeys;
     bool foundKilohearts = false;
+    bool khOpened = false;                       // Assembler opened the Kilohearts Installer after this run (its steps show)
     bool testMode = false;
     bool messageLater = false, selfLater = false;
 
