@@ -2,6 +2,7 @@
 // Everything Assembler does with REAPER's own folder: where it is, a backup of the student's settings, Bernd's files copied
 // into the right places, and Bernd's shortcuts merged into the student's reaper-kb.ini.
 #include <juce_core/juce_core.h>
+#include <vector>
 
 namespace ada {
 
@@ -43,11 +44,37 @@ bool reaperLicensed();   // the license file is there and not empty
 // reaper-license.rk.old, so nothing is lost when someone pastes the wrong text.
 juce::String writeReaperLicense(const juce::String& text);
 
+// ---- ReaPack's package lists ("repositories") ------------------------------------------------------------------------
+// Rationale (2026-12-21, Bernd's decision on the card "Beides: Paket plus Listen"): the scripts in Bernd's config package
+// come from ReaPack lists (ReaTeam, MPL, X-Raym, ...). The package keeps bringing the scripts (there at once, also
+// offline), and ReaPack gets Bernd's lists too, so it can keep the scripts up to date. Rejected: copying the package's
+// reapack.ini over the student's one (what happened up to 0.1.20): it threw away lists the student had added.
+struct ReaPackList {
+    juce::String name, url;
+    bool on = true;             // enabled in ReaPack
+    bool autoinstall = true;    // ReaPack installs new packages of this list by itself when it synchronizes
+};
+juce::File reapackIni();   // REAPER's folder/reapack.ini
+// the lists in a reapack.ini text ([remotes] remoteN=name|url|enabled|autoinstall)
+std::vector<ReaPackList> readReaPackLists(const juce::String& ini);
+// Puts Bernd's lists into the student's reapack.ini text and returns the new text:
+//   - a list with the same name (case ignored) or the same address is replaced by Bernd's
+//   - the student's own lists stay
+//   - lists Assembler wrote the last time (previous, names) that Bernd no longer has are taken out again
+//   - the other sections (ReaPack's own settings, window places) stay; an empty text gets ReaPack's settings
+//     version=4, so ReaPack doesn't show its first-start window and put its default lists back
+// written: the names of Bernd's lists (Assembler keeps them for the next time).
+juce::String mergeReaPackIni(const juce::String& current, const std::vector<ReaPackList>& lists, const juce::StringArray& previous,
+                             juce::StringArray& written);
+
 // Puts a REAPER configuration package (.ReaperConfigZip) into REAPER's folder rf, so nobody has to import it.
 //   - files that belong to the computer or to the person who made the package are never taken over
 //   - reaper.ini comes without the maker's own folders, recent files and audio device
 //   - reaper-kb.ini is merged with mergeKeymap (keepOwnKeys, previousKb), not replaced: the student's own shortcuts
 //     are treated the same way as with Bernd's shortcut files
+//   - reapack.ini: only the package's lists are merged in with mergeReaPackIni (previousRp), the rest of the student's
+//     ReaPack settings stays (2026-12-21, Bernd's decision "Beides: Paket plus Listen"); lists named in
+//     rpFromAdmin (put in from Bernd's admin with ReaPack) are left as they are, the admin has the last word on them
 //   - what the student had is copied into backup first (when backup is a valid folder)
 // work: a folder Assembler may unpack into.
 struct ConfigResult {
@@ -55,8 +82,11 @@ struct ConfigResult {
     juce::String problem;          // "" = it worked
     bool kbMerged = false;         // the package had shortcuts (reaper-kb.ini)
     juce::StringArray kbWritten;   // then: the shortcut lines of the package that are in reaper-kb.ini now
+    bool rpMerged = false;         // the package had ReaPack lists (reapack.ini)
+    juce::StringArray rpWritten;   // then: the names of those lists
 };
 ConfigResult applyConfigZip(const juce::File& zipFile, const juce::File& rf, const juce::File& backup, const juce::File& work,
-                            bool keepOwnKeys, const juce::StringArray& previousKb);
+                            bool keepOwnKeys, const juce::StringArray& previousKb, const juce::StringArray& previousRp = {},
+                            const juce::StringArray& rpFromAdmin = {});
 
 } // namespace ada
