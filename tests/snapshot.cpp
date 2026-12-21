@@ -165,6 +165,18 @@ int main(int argc, char** argv) {
             if (k == 1) c.setTestNote();
             shot(c, dir.getChildFile(juce::String(k == 0 ? "kilohearts_side" : "kilohearts_note") + (dark ? "_dark" : "_light") + ".png"), 1.0f);
         }
+        // (2026-12-21, Bernd: students synchronize ReaPack themselves) a run with SWS, ReaPack and the config package
+        for (int k = 0; k < 2; k++) {
+            Look::get().setMode(dark ? Look::dark : Look::light);
+            MainComponent c(true);
+            c.setSize(1160, 732);
+            std::map<juce::String, ItemStatus> ns;
+            std::vector<juce::String> q { "sws", "reapack", "reaperconfig" };
+            for (auto& id : q) ns[id] = { ItemStatus::done, 1.0, {} };
+            c.setTestState(s, inst, M::after, M::selScope, ns, q, false, {}, {});
+            if (k == 1) c.setTestNote();
+            shot(c, dir.getChildFile(juce::String(k == 0 ? "reapack_side" : "reapack_note") + (dark ? "_dark" : "_light") + ".png"), 1.0f);
+        }
         // after removing: the side panel alone, and with the note over it (REAPER shortcuts and two plug-ins removed)
         for (int k = 0; k < 2; k++) {
             Look::get().setMode(dark ? Look::dark : Look::light);

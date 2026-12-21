@@ -95,7 +95,13 @@ const Guide* guideFor(const juce::String& id) {
               { "Sign in or create a free account", "Use your school e-mail. The first time, Kilohearts sends you an e-mail to confirm this computer." },
               { "Choose *Kilohearts Essentials* and install it", "The free bundle is enough for the course. Keep the plug-in folders the installer suggests, REAPER looks there." },
               { "Already installed? Open the *Update* tab", "Quit REAPER first, then install the new versions there." },
-              { "Come back to Assembler", "Assembler looks for the plug-ins and ticks this step." } } } } };
+              { "Come back to Assembler", "Assembler looks for the plug-ins and ticks this step." } } } },
+        // Why (2026-12-21, Bernd's decision on the card "Soll ReaPack die Scripts bei jedem REAPER-Start selbst
+        // aktualisieren?": "Nein, Schülerinnen klicken selbst"): ReaPack never updates by itself, even with Bernd's lists
+        // in it, so this step tells students where to click. Rejected: a REAPER startup script that synchronizes at every
+        // start (Bernd wants students to do it themselves).
+        { "reapack", { "ReaPack", false, false,
+            { { "Get the newest course scripts", "After restarting REAPER: *Extensions, ReaPack, Synchronize packages*. The first time takes a few minutes. Do it again now and then for new versions." } } } } };
     const auto f = g.find(id);
     return f == g.end() ? nullptr : &f->second;
 }
