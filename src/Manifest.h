@@ -5,6 +5,7 @@
 //   a GitHub release   the newest release and its installer for this system
 //   Bernd's own files  the revision number in the manifest
 // Loads in the background; the window is told (onChange, on the message thread) whenever something arrived.
+#include "Vault.h"
 #include <juce_gui_basics/juce_gui_basics.h>
 #include <map>
 #include <mutex>
@@ -74,10 +75,10 @@ struct Manifest {
     int revision = 0;
     juce::String updated;
     Message message;
-    // Rationale (2026-12-21, request): the Soundly activation code Bernd gives the class, typed on the admin page (Message
-    // tab). Assembler shows it in its Soundly help with a Copy button. Empty: the help says the code is on Moodle.
-    // It is public like the rest of the manifest, so only a code meant for everyone belongs here (never a license key).
-    juce::String soundlyCode;
+    // this school year's REAPER license and Soundly codes, locked per group (see Vault.h; admin page tab "Licenses")
+    // Rationale (2026-12-21, request): first planned as a readable "soundlyCode"; Bernd then wanted the REAPER license and
+    // separate codes for teachers and students managed in the admin tool too, so all of it went into the locked vault.
+    Vault vault;
     std::vector<ItemDef> items;
 };
 

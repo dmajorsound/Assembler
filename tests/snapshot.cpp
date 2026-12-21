@@ -3,6 +3,7 @@
 #include "MainComponent.h"
 #include "Look.h"
 #include "AdaData.h"
+#include "Vault.h"
 
 using namespace ada;
 
@@ -164,28 +165,37 @@ int main(int argc, char** argv) {
             saved.deleteFile();
         }
         // the REAPER license and Soundly help (2026-12-21, request): the button in the list while REAPER has no license,
-        // the license card (empty, a wrong paste, saved), the Soundly card with Bernd's code and without one
+        // the license card (password, wrong password, saved, paste a key, next year's license), the Soundly card
+        // (password, the code for students / teachers, no vault)
         {
             Look::get().setMode(dark ? Look::dark : Look::light);
             auto li = inst;
             li["reaper"] = { true, "7.40", {}, {} };
             li["soundly"] = { true, {}, {}, {} };
-            const auto one = [&](const juce::String& name, int kind, const juce::String& pasted, int st, const juce::String& err, const juce::String& code) {
-                Catalog::Snapshot sc = s;
-                sc.manifest.soundlyCode = code;
+            Catalog::Snapshot locked = s;
+            { VaultGroup g; g.role = "student"; locked.manifest.vault.groups.push_back(g); locked.manifest.vault.label = "2026/27"; locked.manifest.vault.iter = 150000; }
+            // state: 0 password, 1 saved, 2 ready, 3 paste, 4 code, 5 moodle (HelpLayer::State); role "" = nothing unlocked
+            const auto one = [&](const juce::String& name, const Catalog::Snapshot& sn, int kind, const juce::String& text, int st,
+                                 const juce::String& err, const juce::String& role, const juce::String& code, bool renew, bool licensed) {
                 MainComponent c(true);
                 c.setSize(1160, 732);
-                c.setTestState(sc, li, M::picking, M::selScope, {}, {}, false, {}, {});
-                c.setTestLicensed(false);
-                if (kind > 0) c.setTestHelp(kind, pasted, st, err);
+                c.setTestState(sn, li, M::picking, M::selScope, {}, {}, false, {}, {});
+                c.setTestLicensed(licensed);
+                if (role.isNotEmpty()) { VaultValues v; v.role = role; v.reaper = "KEY"; v.soundly = code; c.setTestUnlocked(v, renew); }
+                if (kind > 0) c.setTestHelp(kind, text, st, err);
                 shot(c, dir.getChildFile(name + (dark ? "_dark" : "_light") + ".png"), 1.0f);
             };
-            one("license_button", 0, {}, 0, {}, {});
-            one("license_empty", 1, {}, 0, {}, {});
-            one("license_short", 1, "1234-ABCD", 0, "This is too short for a REAPER license key. Please copy the whole key.", {});
-            one("license_saved", 1, {}, 1, {}, {});
-            one("soundly_code", 2, {}, 0, {}, "SPENGER26");
-            one("soundly_moodle", 2, {}, 0, {}, {});
+            one("license_button", locked, 0, {}, -1, {}, {}, {}, false, false);
+            one("license_password", locked, 1, {}, 0, {}, {}, {}, false, false);
+            one("license_wrong", locked, 1, "secret", 0, "This password doesn't fit. Please check it on Moodle (capital letters count).", {}, {}, false, false);
+            one("license_saved", locked, 1, {}, 1, {}, {}, {}, false, false);
+            one("license_paste", locked, 1, {}, 3, {}, {}, {}, false, false);
+            one("license_renew_button", locked, 0, {}, -1, {}, "student", "STUDENT26", true, true);
+            one("license_renew", locked, 1, {}, 2, {}, "student", "STUDENT26", true, true);
+            one("soundly_password", locked, 2, {}, 0, {}, {}, {}, false, false);
+            one("soundly_student", locked, 2, {}, 4, {}, "student", "STUDENT26", false, false);
+            one("soundly_teacher", locked, 2, {}, 4, {}, "teacher", "TEACH-2026-XY", false, false);
+            one("soundly_moodle", s, 2, {}, 5, {}, {}, {}, false, false);
             // after a first install: REAPER and Soundly with their buttons in the side panel
             MainComponent c(true);
             c.setSize(1160, 732);

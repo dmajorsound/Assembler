@@ -40,6 +40,7 @@ public:
     // the help cards for the REAPER license and the Soundly code (kind: 1 REAPER license, 2 Soundly)
     void setTestHelp(int kind, const juce::String& pasted, int state, const juce::String& error);
     void setTestLicensed(bool on) { testLicensed = on ? 1 : 0; relayout(); }
+    void setTestUnlocked(const VaultValues& v, bool newLicense) { unlocked = v; unlockedOk = true; testNewLicense = newLicense; relayout(); }
     void setTestLog(bool blink, bool handled, const juce::File& saved) { blinkOn = blink; logHandled = handled; savedLog = saved; logBlinks = seriousFailures() ? 8 : 0; repaint(); }
 
 private:
@@ -128,8 +129,14 @@ private:
     void closeHelp();
     bool reaperActivated() const;                // REAPER's license file is there (the snapshot test can pretend)
     bool reaperHere() const;                     // REAPER is installed, so a license can be entered
+    bool newLicenseWaiting() const;              // Bernd put a new license in (next school year) and Assembler has the password
     void openSoundly() const;
+    void unlockWithSaved();                      // opens the vault with the password saved on this computer (in the background)
+    bool applyUnlockedLicense(juce::String& problem);   // writes unlocked.reaper as REAPER's license and remembers it
+    VaultValues unlocked;                        // what the password opened (role, license, Soundly code)
+    bool unlockedOk = false;
     int testLicensed = -1;                       // -1: look at the file; 0 / 1: the snapshot test says
+    bool testNewLicense = false;
     std::unique_ptr<juce::Component> helpLayer;
     friend struct HelpLayer;
 
