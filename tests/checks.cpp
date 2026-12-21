@@ -261,6 +261,7 @@ int main(int argc, char** argv) {
             std::printf("      (page vault: %s, %s, %s)\n", pv.role.toRawUTF8(), pv.soundly.toRawUTF8(), pv.reaper.replace("\n", " | ").toRawUTF8());
             expect(ok, "vault: the admin page's own vault opens");
         }
+    }
 
     // 7. ReaPack's package list (index.xml): newest stable version and the right file for each computer
     // (2026-12-21, ReaPack wish; the sample is shaped like reapack.com/index.xml and the ReaTeam Extensions list)
