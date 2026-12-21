@@ -78,6 +78,38 @@
       "rev": 0
     },
     {
+      "id": "reapack",
+      "name": "ReaPack",
+      "what": "Package manager · scripts, JSFX, themes",
+      "group": "REAPER",
+      "kind": "extension",
+      "icon": "",
+      "manual": "https://reapack.com/",
+      "visible": true,
+      "preselect": true,
+      "platforms": {
+        "mac": true,
+        "win": true
+      },
+      "formats": {
+        "vst3": false,
+        "au": false,
+        "clap": false
+      },
+      "source": {
+        "type": "reapack"
+      },
+      "install": {
+        "macType": "dylib",
+        "winType": "dll",
+        "admin": false,
+        "detectMac": "extension reaper_reapack",
+        "detectWin": "extension reaper_reapack"
+      },
+      "files": [],
+      "rev": 0
+    },
+    {
       "id": "kilohearts",
       "name": "Kilohearts",
       "what": "Free plug-ins · you install them yourself",

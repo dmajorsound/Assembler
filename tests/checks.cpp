@@ -59,7 +59,7 @@ int main(int argc, char** argv) {
     // 1. manifests
     ada::Manifest builtIn;
     expect(ada::Catalog::parse(juce::String::fromUTF8(AdaData::manifest_builtin_json, AdaData::manifest_builtin_jsonSize), builtIn)
-           && builtIn.items.size() == 11, "built-in manifest: 11 items");
+           && builtIn.items.size() == 12, "built-in manifest: 12 items (ReaPack since 2026-12-21)");
     std::map<juce::String, ada::KnownTool> known;
     {   // Collector's versions.json: the repository comes from the release page
         std::map<juce::String, ada::Catalog::Newest> nv;
@@ -261,6 +261,40 @@ int main(int argc, char** argv) {
             std::printf("      (page vault: %s, %s, %s)\n", pv.role.toRawUTF8(), pv.soundly.toRawUTF8(), pv.reaper.replace("\n", " | ").toRawUTF8());
             expect(ok, "vault: the admin page's own vault opens");
         }
+
+    // 7. ReaPack's package list (index.xml): newest stable version and the right file for each computer
+    // (2026-12-21, ReaPack wish; the sample is shaped like reapack.com/index.xml and the ReaTeam Extensions list)
+    {
+        const char* xml = R"xml(<?xml version="1.0" encoding="utf-8"?>
+<index version="1" name="ReaPack">
+  <category name="Extensions">
+    <reapack name="ReaPack.ext" type="extension">
+      <version name="1.2.5" time="2025-01-01T00:00:00Z">
+        <source platform="darwin-arm64" file="reaper_reapack-arm64.dylib">https://github.com/cfillion/reapack/releases/download/v1.2.5/reaper_reapack-arm64.dylib</source>
+      </version>
+      <version name="1.2.6" time="2025-09-08T13:12:30Z">
+        <source platform="darwin64" file="reaper_reapack-x86_64.dylib">https://github.com/cfillion/reapack/releases/download/v1.2.6/reaper_reapack-x86_64.dylib</source>
+        <source platform="darwin-arm64" file="reaper_reapack-arm64.dylib">https://github.com/cfillion/reapack/releases/download/v1.2.6/reaper_reapack-arm64.dylib</source>
+        <source platform="win64" file="reaper_reapack-x64.dll">https://github.com/cfillion/reapack/releases/download/v1.2.6/reaper_reapack-x64.dll</source>
+        <source platform="win64" type="script" file="../API/x.py">https://example.com/x.py</source>
+      </version>
+      <version name="1.3rc1" time="2026-01-01T00:00:00Z">
+        <source platform="win64" file="reaper_reapack-x64.dll">https://example.com/beta.dll</source>
+      </version>
+    </reapack>
+  </category>
+</index>)xml";
+        juce::String v, l, t;
+        expect(ada::Catalog::readReaPackIndex(xml, "ReaPack.ext", "win64", v, l, t) && v == "1.2.6"
+               && l.endsWith("/v1.2.6/reaper_reapack-x64.dll") && t == "2025-09-08T13:12:30Z", "ReaPack: Windows gets 1.2.6 x64, not the rc");
+        expect(ada::Catalog::readReaPackIndex(xml, "ReaPack.ext", "darwin-arm64", v, l, t) && v == "1.2.6" && l.endsWith("arm64.dylib"),
+               "ReaPack: Apple chip gets the arm64 file");
+        expect(ada::Catalog::readReaPackIndex(xml, "ReaPack.ext", "darwin64", v, l, t) && l.endsWith("x86_64.dylib"), "ReaPack: Intel Mac gets x86_64");
+        expect(!ada::Catalog::readReaPackIndex(xml, "Other.ext", "win64", v, l, t), "ReaPack: a package that isn't in the list");
+        expect(!ada::Catalog::readReaPackIndex("<html>not a list</html>", "ReaPack.ext", "win64", v, l, t), "ReaPack: a web page instead of the list");
+        bool fixed = false;
+        for (auto& d : builtIn.items) fixed = fixed || (d.id == "reapack" && d.source == "reapack" && d.installType == "dylib");
+        expect(fixed, "ReaPack: in the built-in list as an extension (dylib)");
     }
 
     std::printf("%s\n", failures == 0 ? "all checks passed" : "SOME CHECKS FAILED");

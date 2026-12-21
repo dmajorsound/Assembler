@@ -124,6 +124,9 @@ public:
     static void parseVersions(const juce::String& json, std::map<juce::String, Newest>& out);
     // the installer among a GitHub release's files for this system
     static bool assetFits(const juce::String& url, const ItemDef& it, bool known);
+    // a package in a ReaPack package list (index.xml): newest stable version, its file for one system, when it went online
+    static bool readReaPackIndex(const juce::String& xml, const juce::String& package, const juce::String& platform,
+                                 juce::String& version, juce::String& link, juce::String& time);
 
 private:
     void run() override;

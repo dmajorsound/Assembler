@@ -315,6 +315,16 @@ void Runner::uninstallItem(PlanItem& it) {
         // (AAX: none on install, removed on uninstall - since 2026-12-08, version 0.1.4 beta)
         for (auto& f : aaxByName(hint)) targets.addIfNotAlreadyThere(f);   // (Pro Tools versions come out too)
     }
+    // Why (2026-12-21, ReaPack wish): an extension put into UserPlugins by someone else (by hand, by ReaPack itself or by
+    // SWS's own installer) has no record from Assembler; removing it then did nothing. Hint "extension reaper_reapack":
+    // the extension files with that name in UserPlugins come out too (only .dylib / .dll; ReaPack's own folder with the
+    // student's package list stays).
+    if (!it.isKnown && !it.item.isFiles() && it.item.detectId.startsWithIgnoreCase("extension ")) {
+        const juce::String prefix = it.item.detectId.fromFirstOccurrenceOf("extension ", false, true).trim();
+        if (prefix.isNotEmpty())
+            for (auto& f : reaperFolder().getChildFile("UserPlugins").findChildFiles(juce::File::findFiles, false, prefix + "*"))
+                if (f.hasFileExtension("dylib;dll")) targets.addIfNotAlreadyThere(f);
+    }
     // Kilohearts: its plug-ins sit in their own folder inside the plug-in folders (the installer app itself is handled below)
     if (!it.isKnown && it.item.id == "kilohearts")
         for (bool user : { true, false })

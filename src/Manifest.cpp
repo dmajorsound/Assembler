@@ -138,7 +138,7 @@ bool Catalog::parse(const juce::String& json, Manifest& m) {
                 }
                 if (!plain(d.repo, 100, "/._-") || d.repo.indexOfChar('/') <= 0 || d.repo.contains("..")) continue;
                 if (!knownType(d.installType)) continue;
-            } else if (d.source == "reaper" || d.source == "sws") {
+            } else if (d.source == "reaper" || d.source == "sws" || d.source == "reapack") {
                 if (!knownType(d.installType)) continue;       // (the page that tells the newest version is Assembler's own business)
             } else if (d.source == "files") {
                 d.rev = (int)t["rev"];
@@ -276,12 +276,14 @@ static juce::Image builtInIcon(const ItemDef& d) {
 
 // (2026-12-07, version 0.1.2 beta: "Fixed REAPER and SWS items")
 // REAPER and SWS are always in the list, even when the published list doesn't have them
+// Why ReaPack too (2026-12-21, Bernd's wish): it belongs with REAPER like SWS, and the list students see comes from Bernd's
+// admin on dmajorsound.com - as a fixed item ReaPack shows up without a change there (Bernd can still put it into his list).
 static void addFixedItems(Manifest& m) {
     Manifest b;
     if (!Catalog::parse(juce::String::fromUTF8(AdaData::manifest_builtin_json, AdaData::manifest_builtin_jsonSize), b)) return;
     std::vector<ItemDef> add;
     for (auto& d : b.items) {
-        if (d.id != "reaper" && d.id != "sws") continue;
+        if (d.id != "reaper" && d.id != "sws" && d.id != "reapack") continue;
         bool have = false;
         for (auto& x : m.items) have = have || x.id == d.id;
         if (!have) add.push_back(d);
@@ -458,6 +460,80 @@ static Remote fetchSws(const ItemDef& it, const Cancelled& cancelled) {
     return r;
 }
 
+// One package in a ReaPack package list (index.xml): its newest version without "beta"/"rc" (digits and dots only), that
+// version's file for the given system ("darwin-arm64", "darwin64", "win64") and when it went online.
+// The extension file only: sources with a type of their own (ReaPack's or SWS's scripts and data) are left out.
+bool Catalog::readReaPackIndex(const juce::String& text, const juce::String& package, const juce::String& platform,
+                               juce::String& version, juce::String& link, juce::String& time) {
+    version.clear(); link.clear(); time.clear();
+    auto xml = juce::XmlDocument::parse(text);
+    if (xml == nullptr || !xml->hasTagName("index")) return false;
+    const juce::XmlElement* pkg = nullptr;
+    for (auto* cat : xml->getChildWithTagNameIterator("category"))
+        for (auto* p : cat->getChildWithTagNameIterator("reapack"))
+            if (p->getStringAttribute("name") == package) pkg = p;
+    if (pkg == nullptr) return false;
+    for (auto* v : pkg->getChildWithTagNameIterator("version")) {
+        const juce::String name = v->getStringAttribute("name");
+        if (!name.containsOnly("0123456789.") || !plainTag(name)) continue;   // betas and release candidates are left out
+        if (version.isNotEmpty() && !newer(name, version)) continue;
+        juce::String l;
+        for (auto* src : v->getChildWithTagNameIterator("source")) {
+            const juce::String file = src->getStringAttribute("file");
+            if (src->getStringAttribute("platform") != platform || src->hasAttribute("type")) continue;
+            if (!(file.endsWithIgnoreCase(".dylib") || file.endsWithIgnoreCase(".dll"))) continue;
+            l = src->getAllSubText().trim();
+        }
+        if (!httpsUrl(l)) continue;
+        version = name; link = l; time = v->getStringAttribute("time");
+    }
+    return version.isNotEmpty();
+}
+
+// Why (2026-12-21, Bernd's wish "ReaPack in Assembler integrieren"): ReaPack is REAPER's package manager (scripts, JSFX,
+// themes, extensions). It is one file per system that goes into REAPER's UserPlugins folder, like any REAPER extension.
+// ReaPack publishes its own versions and download links per system in a package list (index.xml, the list ReaPack uses to
+// update itself): Assembler reads that list instead of a web page, so the newest stable version is found without guessing.
+// reapack.com first; the copy in the GitHub repository second (the project moved to codeberg.org in June 2026, so the
+// GitHub copy may stop getting new versions - it is only the fallback).
+// The newest stable version in a ReaPack package list and this system's file of it (first list that answers)
+static Remote fetchFromReaPackIndex(const juce::StringArray& urls, const juce::String& package, const juce::String& page,
+                                    const Cancelled& cancelled) {
+    Remote r;
+    juce::String body; int status = 0;
+    bool got = false;
+    for (auto& u : urls) {
+        if (cancelled && cancelled()) break;
+        if (httpGet(u, body, status, 8000, cancelled, 4000000) && body.contains("<index")) { got = true; break; }
+    }
+    if (!got) { r.state = 2; r.error = status == 0 ? "no connection" : "the package list answered " + juce::String(status); return r; }
+    // ReaPack's names for the systems: Apple chip, Intel Mac, 64-bit Windows (same choice as for SWS: x64 on Windows)
+#if JUCE_WINDOWS
+    const juce::String platform = "win64";
+#elif JUCE_MAC
+    const juce::String platform = appleSilicon() ? "darwin-arm64" : "darwin64";
+#elif defined(__aarch64__) || defined(__arm64__)
+    const juce::String platform = "darwin-arm64";
+#else
+    const juce::String platform = "darwin64";
+#endif
+    juce::String best, link, time;
+    if (!Catalog::readReaPackIndex(body, package, platform, best, link, time)) { r.state = 2; r.error = "no version for this computer"; return r; }
+    r.version = best;
+    r.asset = link;
+    r.page = page;
+    r.state = 1;
+    // when the version went online: one installed after that (by hand or through ReaPack itself) counts as up to date
+    r.fileDate = juce::Time::fromISO8601(time);
+    if (auto p = probe(link, 8000, cancelled); p.ok && p.size > 0) r.size = p.size;
+    return r;
+}
+
+static Remote fetchReaPack(const Cancelled& cancelled) {
+    return fetchFromReaPackIndex({ "https://reapack.com/index.xml", "https://raw.githubusercontent.com/cfillion/reapack/master/index.xml" },
+                                 "ReaPack.ext", "https://reapack.com/", cancelled);
+}
+
 Remote Catalog::fetch(const ItemDef& it, const std::map<juce::String, KnownTool>& known) {
     Remote r;
     const auto cancelled = [this] { return threadShouldExit(); };
@@ -478,6 +554,7 @@ Remote Catalog::fetch(const ItemDef& it, const std::map<juce::String, KnownTool>
     }
     if (it.source == "reaper") return fetchReaper(it, cancelled);
     if (it.source == "sws") return fetchSws(it, cancelled);
+    if (it.source == "reapack") return fetchReaPack(cancelled);
     if (it.source == "url") {
         r.asset = it.link;
         const Probe p = probe(it.link, 8000, cancelled);

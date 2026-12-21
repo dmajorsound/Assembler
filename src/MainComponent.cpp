@@ -121,7 +121,7 @@ juce::File kiloheartsInstaller() {
 // extra words the search knows (besides name, what and category)
 juce::String tagsFor(const ItemDef& it) {
     static const std::map<juce::String, juce::String> t = {
-        { "reaper", "daw host recording editing" }, { "sws", "extension actions scripts" }, { "reaperconfig", "settings preferences setup" },
+        { "reaper", "daw host recording editing" }, { "sws", "extension actions scripts" }, { "reapack", "extension package manager scripts jsfx themes" }, { "reaperconfig", "settings preferences setup" },
         { "reaperkeys", "keyboard shortcuts keys menus toolbars" }, { "soundly", "sound effects sfx library browser" },
         { "tdrnova", "eq equalizer dynamic tokyo dawn labs" }, { "ahh", "reverb room simulation surround atmos 5.1 dmajorsound" },
         { "alfred", "denoiser noise reduction cleanup dmajorsound" }, { "binocular", "correlation phase meter loudness goniometer dmajorsound" },
