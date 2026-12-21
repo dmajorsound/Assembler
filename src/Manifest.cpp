@@ -73,6 +73,8 @@ bool Catalog::parse(const juce::String& json, Manifest& m) {
         if (!shownText(m.message.title, 120)) m.message.show = false;
         if (!shownText(m.message.body, 400)) m.message.body.clear();
     }
+    m.soundlyCode = str(v, "soundlyCode").substring(0, 60);
+    if (!shownText(m.soundlyCode, 60)) m.soundlyCode.clear();
     if (auto* a = v["items"].getArray())
         for (auto& t : *a) {
             ItemDef d;

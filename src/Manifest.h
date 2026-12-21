@@ -74,6 +74,10 @@ struct Manifest {
     int revision = 0;
     juce::String updated;
     Message message;
+    // Rationale (2026-12-21, request): the Soundly activation code Bernd gives the class, typed on the admin page (Message
+    // tab). Assembler shows it in its Soundly help with a Copy button. Empty: the help says the code is on Moodle.
+    // It is public like the rest of the manifest, so only a code meant for everyone belongs here (never a license key).
+    juce::String soundlyCode;
     std::vector<ItemDef> items;
 };
 

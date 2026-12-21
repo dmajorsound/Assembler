@@ -262,8 +262,9 @@ function changes(){
      dop=D.items.map(function(i){return i.id}).filter(function(id){return itemById(R,id)}).join(",");
  out.order=ro!==dop;
  out.message=JSON.stringify(R.message)!==JSON.stringify(D.message);
+ out.code=(R.soundlyCode||"")!==(D.soundlyCode||"");
  Object.keys(S.pending).forEach(function(p){out.files++;out.bytes+=S.pending[p].size});
- out.total=out.added.length+out.removed.length+out.changed.length+(out.order?1:0)+(out.message?1:0);
+ out.total=out.added.length+out.removed.length+out.changed.length+(out.order?1:0)+(out.message?1:0)+(out.code?1:0);
  return out;
 }
 function status(it){
@@ -315,6 +316,11 @@ function renderMessage(){
  '<div class="f"><label for="mNotes">"What’s new" link (optional)</label><input type="url" id="mNotes" placeholder="https://" value="'+esc(m.notes)+'"></div></div>'+
  '<div class="sec"><span>Preview</span></div>'+
  '<div class="banner" aria-hidden="true" style="'+(m.show?"":"opacity:.35")+'"><span class="ic">'+ICON_SVG+'</span><h2>'+esc(m.title)+'</h2><p>'+esc(m.body)+'</p><span class="n">What’s new</span><span class="l">Later</span><span class="g">Update now</span></div>';
+ // Rationale (2026-12-21, request): the Soundly activation code for the class. Assembler shows it in its "Activate Soundly"
+ // help with a Copy button. The manifest is public, so the note says so; a REAPER license key never goes here.
+ h+='<div class="sec"><span>Soundly code</span></div><div class="form">'+
+ '<div class="f"><label for="mSoundly">Soundly activation code for the class (optional)</label><input type="text" id="mSoundly" maxlength="60" class="mono" autocomplete="off" value="'+esc(S.draft.soundlyCode||"")+'"></div>'+
+ '<p class="note" style="padding:0 0 12px">Students see it in Assembler under Activate Soundly, with a Copy button. Empty: Assembler says the code is on Moodle. Everyone can read this code. Never put the REAPER license here.</p></div>';
  $("p-message").innerHTML=h;
 }
 function renderPublish(){
@@ -327,6 +333,7 @@ function renderPublish(){
   c.removed.forEach(function(i){h+='<li class="del"><b>Removed</b><span>'+esc(i.name)+'</span><em>students keep what is installed</em></li>'});
   if(c.order)h+='<li class="chg"><b>Order</b><span>The order of the items changed</span><em></em></li>';
   if(c.message)h+='<li class="chg"><b>Message</b><span>The message in Assembler changed</span><em></em></li>';
+  if(c.code)h+='<li class="chg"><b>Soundly code</b><span>The Soundly activation code changed</span><em></em></li>';
   if(c.files)h+='<li class="chg"><b>Uploads</b><span>'+c.files+(c.files===1?" file":" files")+' go to the repository</span><em>'+fmtSize(c.bytes)+'</em></li>';
   h+='</ul>';
  }
@@ -686,6 +693,7 @@ document.addEventListener("input",function(e){
   S.draft.message.title=$("mTitle").value;S.draft.message.body=$("mBody").value;S.draft.message.notes=$("mNotes").value;
   var b=document.querySelector("#p-message .banner");if(b){b.querySelector("h2").textContent=S.draft.message.title;b.querySelector("p").textContent=S.draft.message.body}
   refreshBadge();return}
+ if(t.id==="mSoundly"){S.draft.soundlyCode=t.value.trim();if(!S.draft.soundlyCode)delete S.draft.soundlyCode;refreshBadge();return}
  if(t.dataset&&t.dataset.fcm!==undefined){E.item.files[+t.dataset.fcm].mac=t.value;return}
  if(t.dataset&&t.dataset.fcw!==undefined){E.item.files[+t.dataset.fcw].win=t.value}
 });

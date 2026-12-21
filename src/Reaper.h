@@ -31,6 +31,18 @@ juce::String mergeKeymap(const juce::String& existing, const juce::String& incom
 // The keymap file REAPER reads its shortcuts from
 juce::File reaperKb();
 
+// REAPER's license: the key text in reaper-license.rk in REAPER's folder. REAPER reads it when it starts and needs no
+// online activation, so writing this file is all REAPER's own "paste your license" does.
+// Rationale (2026-12-21, request): Bernd gives his students the license key and wants an optional button in Assembler
+// to enter it, so REAPER stops asking. Assembler only writes the key the student pastes or picks: the key itself is
+// never in the manifest, the repository or the website, because all three are public.
+juce::File reaperLicenseFile();
+bool reaperLicensed();   // the license file is there and not empty
+// Checks the pasted text (or the text of a chosen .rk file) and writes it as REAPER's license.
+// Returns "" when it worked, else one sentence for the student. A license that is already there is kept as
+// reaper-license.rk.old, so nothing is lost when someone pastes the wrong text.
+juce::String writeReaperLicense(const juce::String& text);
+
 // Puts a REAPER configuration package (.ReaperConfigZip) into REAPER's folder rf, so nobody has to import it.
 //   - files that belong to the computer or to the person who made the package are never taken over
 //   - reaper.ini comes without the maker's own folders, recent files and audio device

@@ -208,6 +208,27 @@ int main(int argc, char** argv) {
         expect(ada::installTime(dir.getChildFile("missing")) == juce::Time(), "install time of a missing file: unknown");
     }
 
+    // the REAPER license from Assembler (2026-12-21, request), in a made-up home folder
+    {
+        const juce::File home = juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("ada-license-check");
+        home.deleteRecursively();
+        home.createDirectory();
+        const juce::String realHome = juce::SystemStats::getEnvironmentVariable("HOME", {});
+        setenv("HOME", home.getFullPathName().toRawUTF8(), 1);
+        expect(!ada::reaperLicensed(), "license: none at first");
+        expect(ada::writeReaperLicense("  ").isNotEmpty() && !ada::reaperLicensed(), "license: an empty paste is refused");
+        expect(ada::writeReaperLicense("ABC-123").isNotEmpty() && !ada::reaperLicensed(), "license: a few letters are refused");
+        const juce::String key = "--- REAPER LICENSE ---\r\nname: Test Student\r\nKEY1234567890ABCDEFGHIJ\r\n";
+        expect(ada::writeReaperLicense("\n" + key + "\n\n").isEmpty() && ada::reaperLicensed(), "license: a key is saved");
+        expect(ada::reaperLicenseFile().loadFileAsString() == "--- REAPER LICENSE ---\nname: Test Student\nKEY1234567890ABCDEFGHIJ\n",
+               "license: saved without the spaces around it, with plain line breaks");
+        expect(ada::writeReaperLicense("a second key, long enough to be one 123456").isEmpty()
+               && ada::reaperFolder().getChildFile("reaper-license.rk.old").loadFileAsString().contains("Test Student"),
+               "license: the license that was there is kept as .old");
+        setenv("HOME", realHome.toRawUTF8(), 1);
+        home.deleteRecursively();
+    }
+
     std::printf("%s\n", failures == 0 ? "all checks passed" : "SOME CHECKS FAILED");
     return failures == 0 ? 0 : 1;
 }

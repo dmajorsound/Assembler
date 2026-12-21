@@ -37,11 +37,14 @@ public:
                       const std::map<juce::String, ItemStatus>& run, const std::vector<juce::String>& queue, bool uninstall,
                       const juce::String& query, const std::set<juce::String>& ticks);
     void setTestNote() { buildAfterNote(); repaint(); }   // the "Almost done" note after a run
+    // the help cards for the REAPER license and the Soundly code (kind: 1 REAPER license, 2 Soundly)
+    void setTestHelp(int kind, const juce::String& pasted, int state, const juce::String& error);
+    void setTestLicensed(bool on) { testLicensed = on ? 1 : 0; relayout(); }
     void setTestLog(bool blink, bool handled, const juce::File& saved) { blinkOn = blink; logHandled = handled; savedLog = saved; logBlinks = seriousFailures() ? 8 : 0; repaint(); }
 
 private:
     enum Kind { none, card, qicon, refresh, searchClear, scopeBtn, chip, extra, goBtn, backBtn, stepBtn, openGuide, showConfig, showFiles,
-                updNote, site, barGo, barLater, barNotes, updKeys, saveLog, mailLog, untickAll };
+                updNote, site, barGo, barLater, barNotes, updKeys, saveLog, mailLog, untickAll, licBtn, soundlyBtn };
     struct Hit { juce::Rectangle<int> r; Kind kind; int index; int region; };   // region: 0 fixed, 1 cards (scroll), 2 side list (scroll)
 
     void timerCallback() override;
@@ -114,6 +117,21 @@ private:
     void closeNote();
     std::unique_ptr<juce::Component> noteLayer;  // lies over the whole window (also over the search field) while the note is up
     friend struct NoteLayer;
+
+    // the help cards over the window: enter the REAPER license, activate Soundly with the class code
+    // Rationale (2026-12-21, request): Bernd asked whether students can enter the REAPER license and the Soundly code
+    // through Assembler, as an optional extra button for those who haven't activated yet, so nobody is asked on every run.
+    // REAPER: Assembler writes the key the student pastes into REAPER's license file (see Reaper.h). Soundly takes its
+    // code only in its own window, so Assembler can only help: show the steps, copy the code, open Soundly.
+    enum HelpKind { noHelp = 0, licenseHelp = 1, soundlyHelp = 2 };
+    void showHelp(int kind);
+    void closeHelp();
+    bool reaperActivated() const;                // REAPER's license file is there (the snapshot test can pretend)
+    bool reaperHere() const;                     // REAPER is installed, so a license can be entered
+    void openSoundly() const;
+    int testLicensed = -1;                       // -1: look at the file; 0 / 1: the snapshot test says
+    std::unique_ptr<juce::Component> helpLayer;
+    friend struct HelpLayer;
 
     // the log after a run with errors: save it as a file, send it to support
     juce::File logCopyName() const;              // Assembler-log-<date>.txt on the desktop

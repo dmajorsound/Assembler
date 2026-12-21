@@ -163,6 +163,39 @@ int main(int argc, char** argv) {
             shot(c, dir.getChildFile(juce::String(k == 0 ? "failed_blinkoff" : "failed_saved") + (dark ? "_dark" : "_light") + ".png"), 1.0f);
             saved.deleteFile();
         }
+        // the REAPER license and Soundly help (2026-12-21, request): the button in the list while REAPER has no license,
+        // the license card (empty, a wrong paste, saved), the Soundly card with Bernd's code and without one
+        {
+            Look::get().setMode(dark ? Look::dark : Look::light);
+            auto li = inst;
+            li["reaper"] = { true, "7.40", {}, {} };
+            li["soundly"] = { true, {}, {}, {} };
+            const auto one = [&](const juce::String& name, int kind, const juce::String& pasted, int st, const juce::String& err, const juce::String& code) {
+                Catalog::Snapshot sc = s;
+                sc.manifest.soundlyCode = code;
+                MainComponent c(true);
+                c.setSize(1160, 732);
+                c.setTestState(sc, li, M::picking, M::selScope, {}, {}, false, {}, {});
+                c.setTestLicensed(false);
+                if (kind > 0) c.setTestHelp(kind, pasted, st, err);
+                shot(c, dir.getChildFile(name + (dark ? "_dark" : "_light") + ".png"), 1.0f);
+            };
+            one("license_button", 0, {}, 0, {}, {});
+            one("license_empty", 1, {}, 0, {}, {});
+            one("license_short", 1, "1234-ABCD", 0, "This is too short for a REAPER license key. Please copy the whole key.", {});
+            one("license_saved", 1, {}, 1, {}, {});
+            one("soundly_code", 2, {}, 0, {}, "SPENGER26");
+            one("soundly_moodle", 2, {}, 0, {}, {});
+            // after a first install: REAPER and Soundly with their buttons in the side panel
+            MainComponent c(true);
+            c.setSize(1160, 732);
+            std::map<juce::String, ItemStatus> ns;
+            std::vector<juce::String> q { "reaper", "soundly" };
+            for (auto& id : q) ns[id] = { ItemStatus::done, 1.0, {} };
+            c.setTestState(s, li, M::after, M::selScope, ns, q, false, {}, {});
+            c.setTestLicensed(false);
+            shot(c, dir.getChildFile(juce::String("license_after") + (dark ? "_dark" : "_light") + ".png"), 1.0f);
+        }
     }
     Look::get().setMode(Look::system);
     std::printf("snapshots in %s\n", dir.getFullPathName().toRawUTF8());
