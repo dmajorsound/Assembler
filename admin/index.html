@@ -160,12 +160,14 @@ a{color:var(--accent)}
 <nav class="tabs" role="tablist" aria-label="Sections">
   <button type="button" role="tab" id="t-toolkit" data-tab="toolkit" aria-selected="true">Toolkit</button>
   <button type="button" role="tab" id="t-message" data-tab="message" aria-selected="false">Message</button>
+  <button type="button" role="tab" id="t-licenses" data-tab="licenses" aria-selected="false">Licenses</button>
   <button type="button" role="tab" id="t-publish" data-tab="publish" aria-selected="false">Publish<span class="badge" id="badge" hidden>0</span></button>
   <button type="button" role="tab" id="t-settings" data-tab="settings" aria-selected="false">GitHub</button>
 </nav>
 <main>
   <section class="pane" id="p-toolkit" role="tabpanel" aria-labelledby="t-toolkit"></section>
   <section class="pane" id="p-message" role="tabpanel" aria-labelledby="t-message" hidden></section>
+  <section class="pane" id="p-licenses" role="tabpanel" aria-labelledby="t-licenses" hidden></section>
   <section class="pane" id="p-publish" role="tabpanel" aria-labelledby="t-publish" hidden></section>
   <section class="pane" id="p-settings" role="tabpanel" aria-labelledby="t-settings" hidden></section>
 </main>
@@ -263,8 +265,9 @@ function changes(){
      dop=D.items.map(function(i){return i.id}).filter(function(id){return itemById(R,id)}).join(",");
  out.order=ro!==dop;
  out.message=JSON.stringify(R.message)!==JSON.stringify(D.message);
+ out.vault=JSON.stringify(R.vault||null)!==JSON.stringify(D.vault||null);
  Object.keys(S.pending).forEach(function(p){out.files++;out.bytes+=S.pending[p].size});
- out.total=out.added.length+out.removed.length+out.changed.length+(out.order?1:0)+(out.message?1:0);
+ out.total=out.added.length+out.removed.length+out.changed.length+(out.order?1:0)+(out.message?1:0)+(out.vault?1:0);
  return out;
 }
 function status(it){
@@ -278,8 +281,8 @@ function refreshBadge(){var n=changes().total;var b=$("badge");b.hidden=!n;b.tex
 /* ---------------------------------------------------------------- render */
 function render(){
  [].forEach.call(document.querySelectorAll("[data-tab]"),function(b){b.setAttribute("aria-selected",b.dataset.tab===S.tab)});
- ["toolkit","message","publish","settings"].forEach(function(t){$("p-"+t).hidden=t!==S.tab});
- renderConn();renderToolkit();renderMessage();renderPublish();renderSettings();refreshBadge();
+ ["toolkit","message","licenses","publish","settings"].forEach(function(t){$("p-"+t).hidden=t!==S.tab});
+ renderConn();renderToolkit();renderMessage();renderLicenses();renderPublish();renderSettings();refreshBadge();
 }
 function renderConn(){
  var c=$("conn");
@@ -328,6 +331,7 @@ function renderPublish(){
   c.removed.forEach(function(i){h+='<li class="del"><b>Removed</b><span>'+esc(i.name)+'</span><em>students keep what is installed</em></li>'});
   if(c.order)h+='<li class="chg"><b>Order</b><span>The order of the items changed</span><em></em></li>';
   if(c.message)h+='<li class="chg"><b>Message</b><span>The message in Assembler changed</span><em></em></li>';
+  if(c.vault)h+='<li class="chg"><b>Licenses</b><span>'+(S.draft.vault?'New locked licenses'+(S.draft.vault.label?' for '+esc(S.draft.vault.label):''):'The locked licenses are taken out')+'</span><em>'+(S.draft.vault?S.draft.vault.groups.length+(S.draft.vault.groups.length===1?' group':' groups'):'')+'</em></li>';
   if(c.files)h+='<li class="chg"><b>Uploads</b><span>'+c.files+(c.files===1?" file":" files")+' go to the repository</span><em>'+fmtSize(c.bytes)+'</em></li>';
   h+='</ul>';
  }
@@ -358,6 +362,86 @@ function renderSettings(){
  }
  h+='<p class="note" style="padding:12px 0 0">Students’ Assembler reads <span class="mono">manifest.json</span> from this repository.</p></div>';
  $("p-settings").innerHTML=h;
+}
+
+/* ---------------------------------------------------------------- licenses (the lock) */
+// Rationale (2026-12-21, request, Bernd's decision): the REAPER license and the Soundly codes (students and teachers
+// differ) are managed here and change every school year. The manifest is public, so they go in only locked with each
+// group's password; Assembler opens them with the password the student types (Moodle). The same lock is in
+// src/Vault.cpp, see there; tests/checks.cpp opens a vault this code made.
+var VAULT_ITER=150000;
+function b64(u8){var s="";for(var i=0;i<u8.length;i++)s+=String.fromCharCode(u8[i]);return btoa(s)}
+function hmac(keyU8,msgU8){
+ return crypto.subtle.importKey("raw",keyU8,{name:"HMAC",hash:"SHA-256"},false,["sign"]).then(function(k){
+  return crypto.subtle.sign("HMAC",k,msgU8)}).then(function(b){return new Uint8Array(b)});
+}
+function cat(a,b){var o=new Uint8Array(a.length+b.length);o.set(a,0);o.set(b,a.length);return o}
+function be32(n){return new Uint8Array([(n>>>24)&255,(n>>>16)&255,(n>>>8)&255,n&255])}
+function lockGroup(role,password,values,iter){
+ var salt=crypto.getRandomValues(new Uint8Array(16)),nonce=crypto.getRandomValues(new Uint8Array(16));
+ var plain=new TextEncoder().encode(JSON.stringify(values)),lock,seal;
+ return crypto.subtle.importKey("raw",new TextEncoder().encode(password),"PBKDF2",false,["deriveBits"]).then(function(k){
+  return crypto.subtle.deriveBits({name:"PBKDF2",hash:"SHA-256",salt:salt,iterations:iter},k,512)}).then(function(bits){
+  var key=new Uint8Array(bits);lock=key.slice(0,32);seal=key.slice(32,64);
+  var blocks=[];for(var i=0;i*32<plain.length;i++)blocks.push(hmac(lock,cat(nonce,be32(i))));
+  return Promise.all(blocks)}).then(function(ks){
+  var data=new Uint8Array(plain.length);
+  for(var i=0;i<plain.length;i++)data[i]=plain[i]^ks[i>>5][i&31];
+  return hmac(seal,cat(nonce,data)).then(function(tag){
+   return {role:role,salt:b64(salt),nonce:b64(nonce),data:b64(data),tag:b64(tag)}})});
+}
+// L: {label, reaper, student:{password,soundly}, teacher:{password,soundly}} -> the vault for the manifest
+function makeVault(L,iter){
+ iter=iter||VAULT_ITER;
+ var jobs=[];
+ ["student","teacher"].forEach(function(r){var g=L[r];if(g&&g.password)jobs.push(lockGroup(r,g.password,{reaper:L.reaper||"",soundly:g.soundly||""},iter))});
+ return Promise.all(jobs).then(function(groups){return {v:1,label:L.label||"",iter:iter,groups:groups}});
+}
+// what Bernd typed stays in this browser only (never published readable), so next year he only changes what changed
+var LIC_KEY="assembler-admin-licenses";
+S.lic=(function(){try{return JSON.parse(localStorage.getItem(LIC_KEY)||"null")}catch(e){return null}})()||{label:"",reaper:"",student:{password:"",soundly:""},teacher:{password:"",soundly:""}};
+S.licShow=false;
+function licSave(){try{localStorage.setItem(LIC_KEY,JSON.stringify(S.lic))}catch(e){}}
+function licFromForm(){
+ var L=S.lic;L.label=$("lYear").value.trim();L.reaper=$("lReaper").value.trim();
+ L.student.password=$("lSPw").value;L.student.soundly=$("lSCode").value.trim();
+ L.teacher.password=$("lTPw").value;L.teacher.soundly=$("lTCode").value.trim();
+ licSave();var w=$("lWarn");if(w)w.innerHTML=licWarn();
+}
+function licWarn(){
+ var L=S.lic,out=[];
+ ["student","teacher"].forEach(function(r){var p=L[r].password;var n=r==="student"?"students’":"teachers’";
+  if(p&&p.length<12)out.push("The "+n+" password is short. Someone could find it by trying. Use a whole sentence (12 characters or more).")});
+ if(L.student.password&&L.student.password===L.teacher.password)out.push("Students and teachers have the same password, so students would see the teachers’ Soundly code.");
+ if(!L.student.password&&!L.teacher.password)out.push("Type at least one password. Without one, nothing can be locked.");
+ return out.map(function(t){return '<div class="warn">'+esc(t)+'</div>'}).join("");
+}
+function renderLicenses(){
+ var L=S.lic,t=S.licShow?"text":"password",pub=S.remote.vault,dr=S.draft.vault;
+ var h='<div class="bar"><p>This school year’s REAPER license and the Soundly codes. Assembler gets them locked: a student types the password from Moodle once, then Assembler enters the REAPER license and shows the right Soundly code. Change them here every year.</p></div><div class="form">'+
+ '<div class="two"><div class="f"><label for="lYear">School year</label><input type="text" id="lYear" data-lic maxlength="20" placeholder="2026/27" value="'+esc(L.label)+'"></div><div></div></div>'+
+ '<div class="f"><label for="lReaper">REAPER license key</label><textarea id="lReaper" data-lic class="mono" rows="5" spellcheck="false" placeholder="Paste the whole key from Cockos">'+esc(L.reaper)+'</textarea></div>'+
+ '<div class="two"><div class="f"><label for="lSPw">Students: password</label><input type="'+t+'" id="lSPw" data-lic autocomplete="off" value="'+esc(L.student.password)+'"></div>'+
+ '<div class="f"><label for="lSCode">Students: Soundly code</label><input type="text" id="lSCode" data-lic class="mono" maxlength="60" autocomplete="off" value="'+esc(L.student.soundly)+'"></div></div>'+
+ '<div class="two"><div class="f"><label for="lTPw">Teachers: password</label><input type="'+t+'" id="lTPw" data-lic autocomplete="off" value="'+esc(L.teacher.password)+'"></div>'+
+ '<div class="f"><label for="lTCode">Teachers: Soundly code</label><input type="text" id="lTCode" data-lic class="mono" maxlength="60" autocomplete="off" value="'+esc(L.teacher.soundly)+'"></div></div>'+
+ '<div id="lWarn">'+licWarn()+'</div>'+
+ '<div style="display:flex;gap:10px;flex-wrap:wrap"><button type="button" class="btn" id="lLock">Lock and add to the next publish</button>'+
+ '<button type="button" class="btn sec" id="lShow">'+(S.licShow?"Hide the passwords":"Show the passwords")+'</button>'+
+ (dr?'<button type="button" class="btn sec" id="lOut">Take the licenses out</button>':'')+'</div>'+
+ '<p class="note" style="padding:12px 0 0">'+(dr&&JSON.stringify(dr)!==JSON.stringify(pub||null)?'Locked and waiting in Publish'+(dr.label?': '+esc(dr.label):'')+'. ':'')+
+ (pub?'Students see now: the licenses'+(pub.label?' for '+esc(pub.label):'')+' ('+pub.groups.length+(pub.groups.length===1?' group':' groups')+').':'Students see no licenses yet.')+'</p>'+
+ '<p class="note" style="padding:8px 0 0">What you type here stays only in this browser. Only the locked copy is published. Put the passwords on Moodle, not the license. Whoever has a password can read that group’s values.</p></div>';
+ $("p-licenses").innerHTML=h;
+}
+function lockLicenses(){
+ licFromForm();
+ var L=S.lic;
+ if(!L.student.password&&!L.teacher.password){toast("Type at least one password first.");return}
+ if(L.student.password&&L.student.password===L.teacher.password){toast("Students and teachers need different passwords.");return}
+ var b=$("lLock");if(b){b.disabled=true;b.textContent="Locking …"}
+ makeVault(L).then(function(v){S.draft.vault=v;renderLicenses();refreshBadge();toast("Locked. Publish to send it to Assembler.")})
+  .catch(function(){toast("This browser cannot lock. Please use a current Chrome, Safari or Firefox.");renderLicenses()});
 }
 
 /* ---------------------------------------------------------------- editor */
@@ -658,6 +742,9 @@ document.addEventListener("click",function(e){
  if(el.id==="add"){openEditor(null);return}
  if(el.dataset.edit){openEditor(el.dataset.edit);return}
  if(el.id==="pub"){publish();return}
+ if(el.id==="lLock"){lockLicenses();return}
+ if(el.id==="lShow"){S.licShow=!S.licShow;renderLicenses();return}
+ if(el.id==="lOut"){delete S.draft.vault;renderLicenses();refreshBadge();toast("The licenses go out with the next publish.");return}
  if(el.id==="cGo"){connect();return}
  if(el.id==="cOff"){S.connected=false;S.repoInfo=null;S.cfg.token="";try{localStorage.removeItem("assembler-admin-cfg")}catch(x){}S.remote=sampleManifest();S.draft=clone(S.remote);S.pending={};S.deletePaths={};render();toast("Disconnected");return}
  if(!E)return;
@@ -687,6 +774,7 @@ document.addEventListener("input",function(e){
   S.draft.message.title=$("mTitle").value;S.draft.message.body=$("mBody").value;S.draft.message.notes=$("mNotes").value;
   var b=document.querySelector("#p-message .banner");if(b){b.querySelector("h2").textContent=S.draft.message.title;b.querySelector("p").textContent=S.draft.message.body}
   refreshBadge();return}
+ if(t.dataset&&t.dataset.lic!==undefined){licFromForm();return}
  if(t.dataset&&t.dataset.fcm!==undefined){E.item.files[+t.dataset.fcm].mac=t.value;return}
  if(t.dataset&&t.dataset.fcw!==undefined){E.item.files[+t.dataset.fcw].win=t.value}
 });

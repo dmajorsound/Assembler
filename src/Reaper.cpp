@@ -17,6 +17,34 @@ juce::File reaperFolder() {
 
 juce::File reaperKb() { return reaperFolder().getChildFile("reaper-kb.ini"); }
 
+juce::File reaperLicenseFile() { return reaperFolder().getChildFile("reaper-license.rk"); }
+
+bool reaperLicensed() {
+    const juce::File f = reaperLicenseFile();
+    return f.existsAsFile() && f.getSize() > 0;
+}
+
+juce::String writeReaperLicense(const juce::String& pasted) {
+    // the key as REAPER wrote it into the mail: line breaks kept, the spaces and empty lines around it dropped
+    const juce::String key = pasted.replace("\r\n", "\n").replaceCharacter('\r', '\n').trim();
+    // Rationale (2026-12-21, request): Cockos doesn't describe the key's format, so Assembler doesn't judge it. It only
+    // stops what can't be a key: nothing, a few letters (a mistake while pasting) or a whole document.
+    if (key.isEmpty()) return "Please paste your license key first.";
+    if (key.length() < 20) return "This is too short for a REAPER license key. Please copy the whole key.";
+    if (key.length() > 8000) return "This is much longer than a REAPER license key. Please copy only the key.";
+    const juce::File rf = reaperFolder();
+    if (!rf.isDirectory() && !rf.createDirectory()) return "Assembler can't create REAPER's settings folder. Open REAPER once, then try again.";
+    const juce::File f = reaperLicenseFile();
+    if (f.existsAsFile() && f.loadFileAsString().trim() == key) return {};
+    if (f.existsAsFile()) {
+        const juce::File old = rf.getChildFile("reaper-license.rk.old");
+        old.deleteFile();
+        f.copyFileTo(old);
+    }
+    if (!f.replaceWithText(key + "\n", false, false, "\n")) return "Assembler can't write the license file. Please enter the key in REAPER instead.";
+    return {};
+}
+
 juce::File resolveTarget(const juce::String& target) {
     juce::String t = target.trim();
     if (t.isEmpty() || t.contains("..")) return {};

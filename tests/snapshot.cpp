@@ -3,6 +3,7 @@
 #include "MainComponent.h"
 #include "Look.h"
 #include "AdaData.h"
+#include "Vault.h"
 
 using namespace ada;
 
@@ -187,6 +188,48 @@ int main(int argc, char** argv) {
             c.setTestLog(false, k == 1, k == 1 ? saved : juce::File());
             shot(c, dir.getChildFile(juce::String(k == 0 ? "failed_blinkoff" : "failed_saved") + (dark ? "_dark" : "_light") + ".png"), 1.0f);
             saved.deleteFile();
+        }
+        // the REAPER license and Soundly help (2026-12-21, request): the button in the list while REAPER has no license,
+        // the license card (password, wrong password, saved, paste a key, next year's license), the Soundly card
+        // (password, the code for students / teachers, no vault)
+        {
+            Look::get().setMode(dark ? Look::dark : Look::light);
+            auto li = inst;
+            li["reaper"] = { true, "7.40", {}, {} };
+            li["soundly"] = { true, {}, {}, {} };
+            Catalog::Snapshot locked = s;
+            { VaultGroup g; g.role = "student"; locked.manifest.vault.groups.push_back(g); locked.manifest.vault.label = "2026/27"; locked.manifest.vault.iter = 150000; }
+            // state: 0 password, 1 saved, 2 ready, 3 paste, 4 code, 5 moodle (HelpLayer::State); role "" = nothing unlocked
+            const auto one = [&](const juce::String& name, const Catalog::Snapshot& sn, int kind, const juce::String& text, int st,
+                                 const juce::String& err, const juce::String& role, const juce::String& code, bool renew, bool licensed) {
+                MainComponent c(true);
+                c.setSize(1160, 732);
+                c.setTestState(sn, li, M::picking, M::selScope, {}, {}, false, {}, {});
+                c.setTestLicensed(licensed);
+                if (role.isNotEmpty()) { VaultValues v; v.role = role; v.reaper = "KEY"; v.soundly = code; c.setTestUnlocked(v, renew); }
+                if (kind > 0) c.setTestHelp(kind, text, st, err);
+                shot(c, dir.getChildFile(name + (dark ? "_dark" : "_light") + ".png"), 1.0f);
+            };
+            one("license_button", locked, 0, {}, -1, {}, {}, {}, false, false);
+            one("license_password", locked, 1, {}, 0, {}, {}, {}, false, false);
+            one("license_wrong", locked, 1, "secret", 0, "This password doesn't fit. Please check it on Moodle (capital letters count).", {}, {}, false, false);
+            one("license_saved", locked, 1, {}, 1, {}, {}, {}, false, false);
+            one("license_paste", locked, 1, {}, 3, {}, {}, {}, false, false);
+            one("license_renew_button", locked, 0, {}, -1, {}, "student", "STUDENT26", true, true);
+            one("license_renew", locked, 1, {}, 2, {}, "student", "STUDENT26", true, true);
+            one("soundly_password", locked, 2, {}, 0, {}, {}, {}, false, false);
+            one("soundly_student", locked, 2, {}, 4, {}, "student", "STUDENT26", false, false);
+            one("soundly_teacher", locked, 2, {}, 4, {}, "teacher", "TEACH-2026-XY", false, false);
+            one("soundly_moodle", s, 2, {}, 5, {}, {}, {}, false, false);
+            // after a first install: REAPER and Soundly with their buttons in the side panel
+            MainComponent c(true);
+            c.setSize(1160, 732);
+            std::map<juce::String, ItemStatus> ns;
+            std::vector<juce::String> q { "reaper", "soundly" };
+            for (auto& id : q) ns[id] = { ItemStatus::done, 1.0, {} };
+            c.setTestState(s, li, M::after, M::selScope, ns, q, false, {}, {});
+            c.setTestLicensed(false);
+            shot(c, dir.getChildFile(juce::String("license_after") + (dark ? "_dark" : "_light") + ".png"), 1.0f);
         }
     }
     Look::get().setMode(Look::system);
