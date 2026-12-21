@@ -5,6 +5,7 @@
 //   a GitHub release   the newest release and its installer for this system
 //   Bernd's own files  the revision number in the manifest
 // Loads in the background; the window is told (onChange, on the message thread) whenever something arrived.
+#include "Reaper.h"
 #include "Vault.h"
 #include <juce_gui_basics/juce_gui_basics.h>
 #include <map>
@@ -59,6 +60,10 @@ struct ItemDef {
 
     std::vector<FileDef> files;           // files: Bernd's own files
     int rev = 0;                          // files: revision number (r1, r2 ...)
+
+    // reapack: Bernd's ReaPack lists (admin, box of the ReaPack entry), put into reapack.ini with ReaPack
+    // (2026-12-21, Bernd's decision "Beides: Paket plus Listen")
+    std::vector<ReaPackList> reapackLists;
 
     juce::String knownRepo;               // github: the repository name, when it is one of the dmajorsound tools
 

@@ -140,6 +140,106 @@ juce::String mergeKeymap(const juce::String& existing, const juce::String& incom
     return out.joinIntoString("\n") + "\n";
 }
 
+// ---- ReaPack's package lists --------------------------------------------------------------------------------------------
+
+juce::File reapackIni() { return reaperFolder().getChildFile("reapack.ini"); }
+
+// ReaPack's own rules for a list's name and address (Remote::validateName / validateUrl in ReaPack's remote.cpp):
+// a name that would be a bad file name, or a "|" that would break the line, is never written
+static bool reapackNameOk(const juce::String& n) {
+    return n.isNotEmpty() && n.length() <= 80 && !n.containsAnyOf("*\\:<>?/|\"[]=") && n.trim() == n && !n.endsWithChar('.')
+           && !n.containsAnyOf("\r\n\t");
+}
+static bool reapackUrlOk(const juce::String& u) {
+    return (u.startsWith("https://") || u.startsWith("http://")) && u.length() <= 400 && !u.containsAnyOf("|\r\n\t \"<>\\");
+}
+
+static juce::String reapackLine(const ReaPackList& l) {
+    return l.name + "|" + l.url + "|" + (l.on ? "1" : "0") + "|" + (l.autoinstall ? "1" : "0");
+}
+
+// one list line: name|url|enabled|autoinstall (autoinstall 2 = ReaPack's own setting, which Bernd's package has on)
+static bool parseReaPackLine(const juce::String& v, ReaPackList& out) {
+    juce::StringArray p;
+    p.addTokens(v, "|", "");
+    if (p.size() < 2 || !reapackNameOk(p[0]) || !reapackUrlOk(p[1])) return false;
+    out.name = p[0];
+    out.url = p[1];
+    out.on = p.size() < 3 || p[2].trim() != "0";
+    out.autoinstall = p.size() < 4 || p[3].trim() != "0";
+    return true;
+}
+
+std::vector<ReaPackList> readReaPackLists(const juce::String& ini) {
+    std::map<int, ReaPackList> byIndex;
+    bool in = false;
+    for (auto& raw : juce::StringArray::fromLines(ini)) {
+        const juce::String l = raw.trim();
+        if (l.startsWithChar('[')) { in = l.equalsIgnoreCase("[remotes]"); continue; }
+        if (!in || !l.startsWithIgnoreCase("remote")) continue;
+        const juce::String key = l.upToFirstOccurrenceOf("=", false, false).substring(6);
+        if (key.isEmpty() || !key.containsOnly("0123456789")) continue;
+        ReaPackList r;
+        if (parseReaPackLine(l.fromFirstOccurrenceOf("=", false, false), r)) byIndex[key.getIntValue()] = r;
+    }
+    std::vector<ReaPackList> out;
+    for (auto& [k, v] : byIndex) out.push_back(v);   // in ReaPack's order (remote0, remote1, ... remote10)
+    return out;
+}
+
+juce::String mergeReaPackIni(const juce::String& current, const std::vector<ReaPackList>& lists, const juce::StringArray& previous,
+                             juce::StringArray& written) {
+    // the student's lists, then Bernd's put in
+    std::vector<ReaPackList> out = readReaPackLists(current);
+    const auto same = [](const ReaPackList& a, const ReaPackList& b) {
+        return a.name.equalsIgnoreCase(b.name) || a.url.trimCharactersAtEnd("/") == b.url.trimCharactersAtEnd("/");
+    };
+    // lists Assembler put in the last time and Bernd took out of his: out again ("ReaPack" itself always stays)
+    for (int i = (int)out.size(); --i >= 0;) {
+        bool still = false;
+        for (auto& b : lists) if (same(b, out[(size_t)i])) still = true;
+        if (!still && previous.contains(out[(size_t)i].name, true) && !out[(size_t)i].name.equalsIgnoreCase("ReaPack"))
+            out.erase(out.begin() + i);
+    }
+    written.clear();
+    for (auto& b : lists) {
+        if (!reapackNameOk(b.name) || !reapackUrlOk(b.url)) continue;
+        // (a list of the student with Bernd's name or address is replaced, so no list is there twice)
+        for (int i = (int)out.size(); --i >= 0;) if (same(b, out[(size_t)i])) out.erase(out.begin() + i);
+        out.push_back(b);
+        written.add(b.name);
+    }
+
+    // the text again: every section as it was, [remotes] written new
+    juce::StringArray lines = juce::StringArray::fromLines(current);
+    while (lines.size() > 0 && lines[lines.size() - 1].trim().isEmpty()) lines.remove(lines.size() - 1);
+    juce::StringArray res;
+    bool in = false, done = false, hasGeneral = false;
+    const auto remotesBlock = [&] {
+        res.add("[remotes]");
+        for (size_t i = 0; i < out.size(); i++) res.add("remote" + juce::String((int)i) + "=" + reapackLine(out[i]));
+        res.add("size=" + juce::String((int)out.size()));
+        done = true;
+    };
+    for (auto& raw : lines) {
+        const juce::String l = raw.trim();
+        if (l.startsWithChar('[')) {
+            in = l.equalsIgnoreCase("[remotes]");
+            if (l.equalsIgnoreCase("[general]")) hasGeneral = true;
+            if (in) { if (!done) remotesBlock(); continue; }
+        }
+        if (!in) res.add(raw);
+    }
+    if (!hasGeneral) {
+        // (a new file: ReaPack's settings as in Bernd's package; version=4 = ReaPack 1.2's settings, no first-start window)
+        juce::StringArray head { "[general]", "version=4", "", "[install]", "autoinstall=1", "prereleases=0", "promptobsolete=1", "" };
+        for (int i = head.size(); --i >= 0;) res.insert(0, head[i]);
+        while (res.size() > 0 && res[res.size() - 1].trim().isEmpty()) res.remove(res.size() - 1);
+    }
+    if (!done) { if (res.size() > 0 && res[res.size() - 1].trim().isNotEmpty()) res.add(""); remotesBlock(); }
+    return res.joinIntoString("\n") + "\n";
+}
+
 // ---- REAPER configuration packages (.ReaperConfigZip) --------------------------------------------------------------
 
 // files that belong to the computer or to the person who made the package: never taken over
@@ -167,7 +267,8 @@ static juce::String cleanedReaperIni(const juce::String& text, const juce::Strin
 }
 
 ConfigResult applyConfigZip(const juce::File& zipFile, const juce::File& rf, const juce::File& backup, const juce::File& work,
-                            bool keepOwnKeys, const juce::StringArray& previousKb) {
+                            bool keepOwnKeys, const juce::StringArray& previousKb, const juce::StringArray& previousRp,
+                            const juce::StringArray& rpFromAdmin) {
     ConfigResult r;
     juce::ZipFile z(zipFile);
     if (z.getNumEntries() == 0 || !rf.createDirectory()) { r.problem = zipFile.getFileName() + ": can't be opened"; return r; }
@@ -182,13 +283,21 @@ ConfigResult applyConfigZip(const juce::File& zipFile, const juce::File& rf, con
             const juce::File b = backup.getChildFile(en->filename);
             if (b.getParentDirectory().createDirectory() && !b.exists()) dst.copyFileTo(b);
         }
-        const bool ini = en->filename == "reaper.ini", kb = en->filename == "reaper-kb.ini";
-        if (ini || kb) {
+        const bool ini = en->filename == "reaper.ini", kb = en->filename == "reaper-kb.ini", rp = en->filename == "reapack.ini";
+        if (ini || kb || rp) {
             if (!z.uncompressEntry(e, tmp, true).wasOk()) { r.problem = en->filename + " can't be unpacked"; break; }
             const juce::String text = tmp.getChildFile(en->filename).loadFileAsString();
             juce::String result;
             if (ini) result = cleanedReaperIni(text, rf.getFullPathName());
-            else {
+            else if (rp) {
+                // Why (2026-12-21, Bernd's decision "Beides: Paket plus Listen"): only the package's lists go in, the student's
+                // own lists and ReaPack settings stay. A student without ReaPack settings gets the package's settings.
+                const juce::String base = dst.existsAsFile() ? dst.loadFileAsString() : text;
+                std::vector<ReaPackList> pkg;
+                for (auto& l : readReaPackLists(text)) if (!rpFromAdmin.contains(l.name, true)) pkg.push_back(l);
+                result = mergeReaPackIni(base, pkg, previousRp, r.rpWritten);
+                r.rpMerged = true;
+            } else {
                 // the package's shortcuts are merged: the student's own shortcuts stay when they asked for that
                 result = mergeKeymap(dst.loadFileAsString(), text, keepOwnKeys, previousKb, r.kbWritten);
                 r.kbMerged = true;

@@ -145,10 +145,16 @@ void Runner::run() {
 
     // 3. what Assembler copies itself: Bernd's files, REAPER extensions
     std::vector<PlanItem*> installers;
+    // Why (2026-12-21, ReaPack lists): Bernd's files first, then the extensions, so the ReaPack lists from Bernd's admin
+    // (put in by installExtension) always come after the lists of his config package and have the last word.
     for (auto* it : ready) {
         if (stopRequested.load()) { set(it->item.id, ItemStatus::cancelled); continue; }
         if (it->item.isFiles()) installFiles(*it, dir);
-        else if (!it->isKnown && (it->item.installType == "dylib" || it->item.installType == "dll")) installExtension(*it, dir);
+    }
+    for (auto* it : ready) {
+        if (it->item.isFiles() || get(it->item.id).phase == ItemStatus::cancelled) continue;
+        if (stopRequested.load()) { set(it->item.id, ItemStatus::cancelled); continue; }
+        if (!it->isKnown && (it->item.installType == "dylib" || it->item.installType == "dll")) installExtension(*it, dir);
         else installers.push_back(it);
     }
 
@@ -415,6 +421,7 @@ void Runner::installFiles(PlanItem& it, const juce::File& dir) {
     next.rev = it.item.rev;
     next.version = "r" + juce::String(it.item.rev);
     next.kbLines = rec.kbLines;
+    next.reapackLists = rec.reapackLists;
     next.stamp = it.remote.stamp;   // files on Bernd's server: what they were when Assembler copied them
     const juce::File sub = dir.getChildFile(id);
     juce::String problem;
@@ -431,13 +438,17 @@ void Runner::installFiles(PlanItem& it, const juce::File& dir) {
             const juce::File backup = plan.backupDir == juce::File() ? juce::File() : plan.backupDir.getChildFile("REAPER config files from " + juce::Time::getCurrentTime().formatted("%Y-%m-%d"));
             // (2026-12-13, PR #1: the package's reaper-kb.ini is merged like Bernd's shortcut files, so "keep my own shortcuts"
             // works for it too; before, it replaced the student's whole shortcut file)
-            const ConfigResult cr = applyConfigZip(src, rf, backup, dir.getChildFile(id + "-config"), plan.keepOwnKeys, rec.kbLines);
+            // (2026-12-21, ReaPack lists: the lists Bernd's admin put in last time are his to change there, so the package
+            // doesn't touch them; see the filter in applyConfigZip)
+            const ConfigResult cr = applyConfigZip(src, rf, backup, dir.getChildFile(id + "-config"), plan.keepOwnKeys, rec.kbLines,
+                                                   rec.reapackLists, readRecord("reapack").reapackLists);
             if (cr.problem.isNotEmpty()) { problem = cr.problem; continue; }
             // remembered, so the row shows "Up to date" next time (the files themselves stay when the item is removed).
             // Why (2026-12-13, PR #1, bug): without this record the row stayed "Not installed", and Install again
             // overwrote reaper.ini every time.
             next.configs.add(f.name);
             if (cr.kbMerged) { if (kbSet) next.kbLines.mergeArray(cr.kbWritten); else next.kbLines = cr.kbWritten; kbSet = true; }
+            if (cr.rpMerged) next.reapackLists = cr.rpWritten;
             logLine(id + ": " + juce::String(cr.taken) + " configuration files put into " + rf.getFullPathName() + (backup.isDirectory() ? " (your old ones: " + backup.getFullPathName() + ")" : ""));
             continue;
         }
@@ -494,6 +505,18 @@ void Runner::installExtension(PlanItem& it, const juce::File& dir) {
     logLine(id + ": -> " + dst.getFullPathName());
     Record r = readRecord(id);
     r.files = { dst.getFullPathName() };
+    // Why (2026-12-21, Bernd's decision "Beides: Paket plus Listen"): with ReaPack come Bernd's ReaPack lists from his admin,
+    // so ReaPack knows where the course scripts come from and can keep them up to date. The student's own lists stay.
+    // (Lists Bernd took out of his admin since the last time are taken out again; nothing written when he has none.)
+    if (id == "reapack" && (!it.item.reapackLists.empty() || !r.reapackLists.isEmpty())) {
+        const juce::File ini = reapackIni();
+        juce::StringArray written;
+        const juce::String text = mergeReaPackIni(ini.loadFileAsString(), it.item.reapackLists, r.reapackLists, written);
+        if (ini.replaceWithText(text, false, false, "\n")) {
+            r.reapackLists = written;
+            logLine(id + ": " + juce::String(written.size()) + " ReaPack lists in " + ini.getFullPathName());
+        } else logLine(id + ": can't write " + ini.getFullPathName());
+    }
     writeRecord(id, r);
     set(id, ItemStatus::done, 1.0, "Restart REAPER to load it");
 }

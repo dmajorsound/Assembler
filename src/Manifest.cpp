@@ -214,6 +214,21 @@ bool Catalog::parse(const juce::String& json, Manifest& m) {
                     const juce::String pin = str(src, "version");
                     d.version = pin.containsOnly("0123456789.") && plainTag(pin) && pin.containsAnyOf("0123456789") ? pin : juce::String();
                 }
+                // Bernd's ReaPack lists (source.lists: [{name, url, on, autoinstall}]); a line ReaPack couldn't read is left out
+                if (d.source == "reapack")
+                    if (auto* ls = src["lists"].getArray()) {
+                        juce::String ini = "[remotes]\n";
+                        int k = 0;
+                        for (auto& l : *ls) {
+                            if (k >= 40) break;
+                            const juce::String name = str(l, "name"), url = str(l, "url");
+                            if (name.containsAnyOf("|\r\n") || url.containsAnyOf("|\r\n")) continue;
+                            const bool on = !l.hasProperty("on") || (bool)l["on"], ai = !l.hasProperty("autoinstall") || (bool)l["autoinstall"];
+                            ini << "remote" << k++ << "=" << name << "|" << url << "|" << (on ? "1" : "0") << "|" << (ai ? "1" : "0") << "\n";
+                        }
+                        // (the same check ReaPack's lines get when Assembler reads a reapack.ini)
+                        d.reapackLists = readReaPackLists(ini);
+                    }
                 if (!knownType(d.installType)) continue;       // (the page that tells the newest version is Assembler's own business)
             } else if (d.source == "files") {
                 d.rev = (int)t["rev"];
@@ -544,7 +559,8 @@ bool Catalog::readReaPackIndex(const juce::String& text, const juce::String& pac
 // GitHub copy may stop getting new versions - it is only the fallback).
 // The newest stable version in a ReaPack package list and this system's file of it (first list that answers)
 static Remote fetchFromReaPackIndex(const juce::StringArray& urls, const juce::String& package, const juce::String& page,
-                                    const juce::String& wanted, const Cancelled& cancelled) {
+                                    const juce::String& wanted, const Cancelled& cancelled,
+                                    const std::vector<ReaPackList>& lists = {}) {
     Remote r;
     juce::String body; int status = 0;
     bool got = false;
@@ -576,6 +592,13 @@ static Remote fetchFromReaPackIndex(const juce::StringArray& urls, const juce::S
     // which file it is: remembered after the install, so that a change (e.g. an Intel REAPER replaced by the universal one)
     // shows "Update" and brings the matching file
     r.stamp = "platform " + platform;
+    // Why (2026-12-21, ReaPack lists): when Bernd changes his ReaPack lists in the admin, the ReaPack row shows "Update",
+    // so the next run puts the new lists in (the row compares this stamp with the one remembered after the install)
+    if (!lists.empty()) {
+        juce::String all;
+        for (auto& l : lists) all << l.name << "|" << l.url << "|" << (int)l.on << (int)l.autoinstall << "\n";
+        r.stamp << " lists " << juce::String::toHexString(all.hashCode64());
+    }
     // when the version went online: one installed after that (by hand or through ReaPack itself) counts as up to date
     r.fileDate = juce::Time::fromISO8601(time);
     if (auto p = probe(link, 8000, cancelled); p.ok && p.size > 0) r.size = p.size;
@@ -584,7 +607,7 @@ static Remote fetchFromReaPackIndex(const juce::StringArray& urls, const juce::S
 
 static Remote fetchReaPack(const ItemDef& it, const Cancelled& cancelled) {
     return fetchFromReaPackIndex({ "https://reapack.com/index.xml", "https://raw.githubusercontent.com/cfillion/reapack/master/index.xml" },
-                                 "ReaPack.ext", "https://reapack.com/", it.version, cancelled);
+                                 "ReaPack.ext", "https://reapack.com/", it.version, cancelled, it.reapackLists);
 }
 
 // Why (2026-12-21, Bernd's decision on the ReaPack card: "SWS bleibt, direkt als Datei"): SWS used to come from

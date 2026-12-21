@@ -361,6 +361,73 @@ int main(int argc, char** argv) {
         expect(fixed, "ReaPack: in the built-in list as an extension (dylib)");
     }
 
+    // 8. ReaPack lists (2026-12-21, "Beides: Paket plus Listen"): Bernd's lists go into reapack.ini, the student's stay
+    {
+        const juce::String studentRp = "[about]\nstate=1 1\n\n[general]\nversion=4\n\n[install]\nautoinstall=0\n\n[remotes]\n"
+                                       "remote0=ReaPack|https://reapack.com/index.xml|1|2\n"
+                                       "remote1=My own|https://example.org/mine.xml|1|0\n"
+                                       "remote2=reateam scripts|https://old.example.org/rs.xml|0|0\n"
+                                       "remote10=Tenth|https://example.org/10.xml|1|1\n"
+                                       "remote3=Bad|name|1|1\nsize=11\n";
+        auto lists = ada::readReaPackLists(studentRp);
+        expect(lists.size() == 4 && lists[0].name == "ReaPack" && lists[3].name == "Tenth" && !lists[2].on && lists[0].autoinstall,
+               "ReaPack lists: read in ReaPack's order, a broken line left out, autoinstall 2 = on");
+        std::vector<ada::ReaPackList> bernds { { "ReaTeam Scripts", "https://github.com/ReaTeam/ReaScripts/raw/master/index.xml", true, true },
+                                               { "MPL Scripts", "https://github.com/MichaelPilyavskiy/ReaScripts/raw/master/index.xml", true, true },
+                                               { "Bad|one", "https://x.org/a.xml", true, true } };
+        juce::StringArray w;
+        const juce::String m = ada::mergeReaPackIni(studentRp, bernds, {}, w);
+        auto now = ada::readReaPackLists(m);
+        bool mine = false, rsTwice = false, rsBernd = false; int rs = 0;
+        for (auto& l : now) {
+            if (l.name == "My own") mine = true;
+            if (l.name.equalsIgnoreCase("ReaTeam Scripts")) { rs++; rsBernd = l.on && l.url.contains("github.com/ReaTeam"); }
+        }
+        rsTwice = rs > 1;
+        expect(mine && rsBernd && !rsTwice && now.size() == 5 && w.size() == 2, "ReaPack lists: Bernd's in, the student's own stay, none twice");
+        expect(m.contains("[about]\nstate=1 1") && m.contains("autoinstall=0") && m.contains("size=5") && !m.contains("size=11")
+               && m.contains("remote4=MPL Scripts|"), "ReaPack lists: the other settings stay, numbered new");
+        // Bernd takes MPL out of his list: out again; the student's own stays
+        juce::StringArray w2;
+        auto now2 = ada::readReaPackLists(ada::mergeReaPackIni(m, { bernds[0] }, w, w2));
+        bool mpl = false, mine2 = false;
+        for (auto& l : now2) { mpl = mpl || l.name == "MPL Scripts"; mine2 = mine2 || l.name == "My own"; }
+        expect(!mpl && mine2 && w2.size() == 1, "ReaPack lists: one Bernd took out is taken out again, the student's own stays");
+        // no reapack.ini yet: ReaPack's settings with version=4 (no first-start window)
+        juce::StringArray w3;
+        const juce::String fresh = ada::mergeReaPackIni({}, bernds, {}, w3);
+        expect(fresh.startsWith("[general]\nversion=4") && fresh.contains("[remotes]\nremote0=ReaTeam Scripts|") && fresh.contains("size=2"),
+               "ReaPack lists: a new reapack.ini gets ReaPack's settings and Bernd's lists");
+
+        // the config package: only its lists go in, the student's ReaPack settings and lists stay
+        const juce::File rf = dir.getChildFile("REAPER-rp"), work = dir.getChildFile("work-rp");
+        rf.createDirectory(); work.createDirectory();
+        rf.getChildFile("reapack.ini").replaceWithText(studentRp, false, false, "\n");
+        juce::MemoryOutputStream pkgRp;
+        pkgRp << "[general]\nversion=4\n\n[manager]\nstate=bernd\n\n[remotes]\nremote0=ReaPack|https://reapack.com/index.xml|1|1\n"
+                 "remote1=X-Raym Scripts|https://github.com/X-Raym/REAPER-ReaScripts/raw/master/index.xml|1|1\n"
+                 "remote2=MPL Scripts|https://github.com/MichaelPilyavskiy/ReaScripts/raw/master/index.xml|1|1\nsize=3\n";
+        juce::ZipFile::Builder b;
+        b.addEntry(std::make_unique<juce::MemoryInputStream>(pkgRp.getMemoryBlock(), true), 9, "reapack.ini", juce::Time());
+        const juce::File zip = dir.getChildFile("rp.ReaperConfigZip");
+        { juce::FileOutputStream os(zip); os.setPosition(0); os.truncate(); b.writeToStream(os, nullptr); }
+        // (MPL Scripts came from Bernd's admin the last time: the package leaves it alone)
+        auto cr = ada::applyConfigZip(zip, rf, juce::File(), work, true, {}, {}, { "MPL Scripts" });
+        const juce::String rpNow = rf.getChildFile("reapack.ini").loadFileAsString();
+        expect(cr.problem.isEmpty() && cr.rpMerged && cr.rpWritten.size() == 2 && rpNow.contains("My own|") && rpNow.contains("X-Raym Scripts|")
+               && !rpNow.contains("state=bernd") && rpNow.contains("autoinstall=0") && !rpNow.contains("MPL"),
+               "config: the package's ReaPack lists merged in, the student's settings and lists stay, the admin's left alone");
+
+        // the admin's lists in the manifest
+        ada::Manifest rm;
+        ada::Catalog::parse(R"json({ "schema": 1, "revision": 6, "items": [ { "id": "reapack", "name": "ReaPack", "source": { "type": "reapack",
+            "lists": [ { "name": "ReaTeam Scripts", "url": "https://github.com/ReaTeam/ReaScripts/raw/master/index.xml", "on": true, "autoinstall": true },
+                       { "name": "Premium LKC Tools", "url": "http://premium.lkc.tools", "on": false, "autoinstall": false },
+                       { "name": "evil|x", "url": "https://a.org/i.xml" }, { "name": "No url", "url": "ftp://a.org" } ] } } ] })json", rm);
+        expect(rm.items.size() == 1 && rm.items[0].reapackLists.size() == 2 && !rm.items[0].reapackLists[1].on
+               && rm.items[0].reapackLists[0].autoinstall, "manifest: Bernd's ReaPack lists read, broken ones left out");
+    }
+
     std::printf("%s\n", failures == 0 ? "all checks passed" : "SOME CHECKS FAILED");
     return failures == 0 ? 0 : 1;
 }

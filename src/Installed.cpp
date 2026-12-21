@@ -25,6 +25,7 @@ Record readRecord(const juce::String& id) {
     if (auto* a = v["files"].getArray()) for (auto& x : *a) r.files.add(x.toString());
     if (auto* a = v["kb"].getArray()) for (auto& x : *a) r.kbLines.add(x.toString());
     if (auto* a = v["configs"].getArray()) for (auto& x : *a) r.configs.add(x.toString());
+    if (auto* a = v["rp"].getArray()) for (auto& x : *a) r.reapackLists.add(x.toString());
     return r;
 }
 
@@ -33,13 +34,15 @@ void writeRecord(const juce::String& id, const Record& r) {
     o->setProperty("version", r.version);
     o->setProperty("stamp", r.stamp);
     o->setProperty("rev", r.rev);
-    juce::Array<juce::var> f, k, c;
+    juce::Array<juce::var> f, k, c, rp;
     for (auto& x : r.files) f.add(x);
     for (auto& x : r.kbLines) k.add(x);
     for (auto& x : r.configs) c.add(x);
+    for (auto& x : r.reapackLists) rp.add(x);
     o->setProperty("files", f);
     o->setProperty("kb", k);
     o->setProperty("configs", c);
+    o->setProperty("rp", rp);
     o->setProperty("when", juce::Time::getCurrentTime().toISO8601(true));
     settings().setValue("rec." + id, juce::JSON::toString(juce::var(o), true));
     settings().saveIfNeeded();
