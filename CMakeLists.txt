@@ -38,7 +38,7 @@ juce_add_binary_data(AdaData NAMESPACE AdaData HEADER_NAME AdaData.h
     resources/collector_tools.json resources/manifest_builtin.json)
 
 set(ADA_SOURCES src/Main.cpp src/MainComponent.cpp src/Look.cpp src/Manifest.cpp src/Net.cpp src/Installed.cpp
-                src/Reaper.cpp src/Runner.cpp src/SelfUpdate.cpp src/Util.cpp)
+                src/Reaper.cpp src/Runner.cpp src/SelfUpdate.cpp src/Util.cpp src/Vault.cpp)
 set(ADA_DEFS ADA_VERSION_SHOWN="${ADA_VERSION_SHOWN}" ADA_VERSION_FULL="${PROJECT_VERSION}"
              JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_APPLICATION_NAME_STRING="Assembler"
              JUCE_APPLICATION_VERSION_STRING="${PROJECT_VERSION}" JUCE_DISPLAY_SPLASH_SCREEN=0)
@@ -63,14 +63,14 @@ if(UNIX AND NOT APPLE)
   set(ADA_LINUX_DEFS ${ADA_DEFS} JUCE_USE_XRANDR=0 JUCE_USE_XINERAMA=0 JUCE_USE_XCURSOR=0 JUCE_USE_XINPUT=0)
   juce_add_console_app(ada_snapshot PRODUCT_NAME "ada_snapshot")
   target_sources(ada_snapshot PRIVATE tests/snapshot.cpp src/MainComponent.cpp src/Look.cpp src/Manifest.cpp src/Net.cpp
-                 src/Installed.cpp src/Reaper.cpp src/Runner.cpp src/SelfUpdate.cpp src/Util.cpp)
+                 src/Installed.cpp src/Reaper.cpp src/Runner.cpp src/SelfUpdate.cpp src/Util.cpp src/Vault.cpp)
   target_include_directories(ada_snapshot PRIVATE src)
   target_compile_definitions(ada_snapshot PRIVATE ${ADA_LINUX_DEFS})
   target_link_libraries(ada_snapshot PRIVATE AdaData juce::juce_gui_extra juce::juce_cryptography PUBLIC juce::juce_recommended_config_flags)
 
   juce_add_console_app(ada_checks PRODUCT_NAME "ada_checks")
   target_sources(ada_checks PRIVATE tests/checks.cpp src/Manifest.cpp src/Net.cpp src/Installed.cpp src/Reaper.cpp
-                 src/Runner.cpp src/Util.cpp)
+                 src/Runner.cpp src/Util.cpp src/Vault.cpp)
   target_include_directories(ada_checks PRIVATE src)
   target_compile_definitions(ada_checks PRIVATE ${ADA_LINUX_DEFS})
   target_link_libraries(ada_checks PRIVATE AdaData juce::juce_gui_basics juce::juce_cryptography PUBLIC juce::juce_recommended_config_flags)

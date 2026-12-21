@@ -4,6 +4,7 @@
 #include "Util.h"
 #include "Net.h"
 #include "Reaper.h"
+#include <juce_cryptography/juce_cryptography.h>
 
 namespace ada {
 
@@ -79,11 +80,12 @@ struct Guide { juce::String title; bool open = false, watch = false; std::vector
 const Guide* guideFor(const juce::String& id) {
     static const std::map<juce::String, Guide> g = {
         // (the license and activation steps for REAPER and Soundly: 2026-12-08, version 0.1.4 beta)
+        // (2026-12-21, request: the steps name Assembler's own buttons "Enter REAPER license" and "Activate Soundly")
         { "reaper", { "REAPER", false, false, { { "Open *REAPER* once", "Then quit it again. This creates your settings folder." },
-                                                   { "Activate your REAPER license", "Your license is in your REAPER course on Moodle. Enter it in REAPER, it has to be activated after the installation." } } } },
+                                                   { "Activate your REAPER license", "Your license is in your REAPER course on Moodle. Enter it in REAPER, or paste it with *Enter REAPER license* in Assembler." } } } },
         { "soundly", { "Soundly", false, false, { { "Open *Soundly*", "You find it with your other apps." },
                                                     { "Sign in with your Soundly account", "No account yet? Create a free one in the app." },
-                                                    { "Activate Soundly with your code", "Your activation code is in your Soundly course on Moodle. Enter it after signing in, it has to be activated after the installation." } } } },
+                                                    { "Activate Soundly with your code", "Your activation code is in your Soundly course on Moodle. Enter it after signing in. *Activate Soundly* in Assembler shows you how." } } } },
         { "kilohearts", { "Kilohearts Installer", true, true,
             { { "Sign in or create a free account", "Use your school e-mail." },
               { "Choose *Kilohearts Essentials*", "The free bundle is enough for the course." },
@@ -135,6 +137,7 @@ MainComponent::MainComponent(bool off) : offline(off) {
         catalog = std::make_unique<Catalog>();
         catalog->onChange = [this] { catalogChanged(); };
         snap = catalog->snapshot();
+        unlockWithSaved();
         self = std::make_unique<SelfUpdate>();
         self->onChange = [this] { relayout(); };
         self->onQuitForUpdate = [this] { if (onQuitForUpdate) onQuitForUpdate(); };
@@ -153,8 +156,11 @@ MainComponent::~MainComponent() {
     detector.reset();
 }
 
+static void restyleHelp(juce::Component* layer);   // (below, with the help cards)
+
 void MainComponent::applyLook() {
     const auto& p = Look::get().pal();
+    restyleHelp(helpLayer.get());
     searchBox.setFont(Look::get().sans(14.0f));
     searchBox.setColour(juce::TextEditor::textColourId, p.ink);
     searchBox.setColour(juce::TextEditor::backgroundColourId, juce::Colours::transparentBlack);
@@ -169,6 +175,7 @@ void MainComponent::applyLook() {
 
 void MainComponent::resized() {
     if (noteLayer != nullptr) noteLayer->setBounds(getLocalBounds());
+    if (helpLayer != nullptr) helpLayer->setBounds(getLocalBounds());
     if (!testMode && getWidth() >= kMinW) { settings().setValue("win.w", getWidth()); settings().setValue("win.h", getHeight()); settings().saveIfNeeded(); }
     relayout();
 }
@@ -194,8 +201,10 @@ void MainComponent::setTestState(const Catalog::Snapshot& s, const std::map<juce
 
 void MainComponent::catalogChanged() {
     const bool listChanged = snap.manifest.revision != catalog->snapshot().manifest.revision || snap.manifest.items.size() != catalog->snapshot().manifest.items.size();
+    const bool vaultChanged = snap.manifest.revision != catalog->snapshot().manifest.revision || !unlockedOk;
     snap = catalog->snapshot();
     if (listChanged) detect();
+    if (vaultChanged) unlockWithSaved();
     recomputeDefaults();
     relayout();
 }
@@ -1005,11 +1014,27 @@ void MainComponent::sideContent(juce::Graphics* g) {
     const int hintH = hasHint ? juce::jmax(32, (int)para(nullptr, hintText, 12.0f, p.sub, 0, 0, (float)pw)) : 0;
     int bh = 10 + 12 + 38 + 14;
     if (hasHint) bh += hintH + 8;
+    // the optional license button, only while REAPER is installed and has no license yet (2026-12-21, request)
+    // (and again when Bernd put in next year's license: "Update REAPER license", 2026-12-21, request)
+    const bool licHere = choosing && !rm && reaperHere() && (!reaperActivated() || newLicenseWaiting());
+    if (licHere) bh += 10 + 34;
     if (choosing && !rm) { if (anyChips()) bh += 10 + 18 + 26; if (anyFiles()) bh += 10 + 56 + (shortcutItems().empty() ? 0 : 42); }
     if (choosing && rm) bh += 10 + 18 + (int)para(nullptr, goodText, 12.5f, p.sub, 0, 0, (float)pw);
     const int by = juce::jmax(listTop + 60, sr.getBottom() - bh);
 
     int yy = by;
+    if (licHere) {
+        yy += 10;
+        const juce::Rectangle<int> r(px, yy, pw, 34);
+        add(r, licBtn, 0);
+        if (g != nullptr) {
+            g->setColour(p.line); g->drawRoundedRectangle(r.toFloat().reduced(0.6f), 8.0f, 1.2f);
+            g->setColour(p.ink.withMultipliedAlpha(hoverKind == licBtn ? 0.8f : 1.0f));
+            g->setFont(L.sans(13.5f, 700));
+            g->drawText(newLicenseWaiting() ? "Update REAPER license" : "Enter REAPER license", r, juce::Justification::centred, false);
+        }
+        yy += 34;
+    }
     if (choosing && !rm) {
         if (anyChips()) {
             yy += 10;
@@ -1268,9 +1293,28 @@ void MainComponent::sideContent(juce::Graphics* g) {
             groupHead(it, gd.title);
             for (int si = 0; si < (int)gd.steps.size(); si++) {
                 const auto key = it->id + ":" + juce::String(si);
-                const bool done = (doneKeys.count(key) && doneKeys.at(key)) || (gd.watch && si == (int)gd.steps.size() - 1 && foundKilohearts);
+                const bool licDone = it->id == "reaper" && si == 1 && reaperActivated();
+                const bool done = (doneKeys.count(key) && doneKeys.at(key)) || licDone || (gd.watch && si == (int)gd.steps.size() - 1 && foundKilohearts);
                 step(key, si + 1, gd.steps[(size_t)si].first, gd.steps[(size_t)si].second, done);
                 if (si == (int)gd.steps.size() - 2 && gd.open && false) {}
+            }
+            // REAPER without a license, and Soundly: the button that opens the help card (2026-12-21, request)
+            const bool licNow = it->id == "reaper" && (!reaperActivated() || newLicenseWaiting());
+            if (licNow || it->id == "soundly") {
+                const juce::String bl = licNow ? (newLicenseWaiting() ? "Update REAPER license" : "Enter REAPER license") : "Activate Soundly";
+                const Kind bk = licNow ? licBtn : soundlyBtn;
+                const int bw = (int)textW(L.sans(12.5f, 700), bl) + 36;
+                cy += 6;
+                add({ px + 32, cy, bw, 30 }, bk, 0, 2);
+                if (g != nullptr) {
+                    const auto r = juce::Rectangle<float>((float)px + 32, (float)cy, (float)bw, 30);
+                    g->setColour(p.accent);
+                    g->drawRoundedRectangle(r.reduced(0.6f), 8.0f, 1.2f);
+                    if (hoverKind == bk) { g->setColour(p.accent.withAlpha(0.07f)); g->fillRoundedRectangle(r.reduced(1.0f), 7.5f); }
+                    g->setFont(L.sans(12.5f, 700));
+                    g->drawText(bl, r, juce::Justification::centred, false);
+                }
+                cy += 30 + 4;
             }
             if (gd.open) {
                 const int bw = (int)textW(L.sans(12.5f, 700), "Open " + gd.title) + 44;
@@ -1379,6 +1423,444 @@ struct NoteLayer final : juce::Component {
     MainComponent& m;
 };
 
+// ---- the help cards: REAPER license, Soundly code ------------------------------------------------------------------------
+// Rationale (2026-12-21, request): a card over the window in Assembler's own look, like the "Almost done" note, so it
+// looks the same on macOS and Windows. Nobody has to use it: it only opens from the "Enter REAPER license" and
+// "Activate Soundly" buttons, never by itself, so a student who already activated is never asked again.
+// Rationale (2026-12-21, request, Bernd's decision): the license and the codes come locked in the manifest (Vault.h).
+// The student types the Assembler password from Moodle once; Assembler keeps it on this computer, so next school
+// year's license is offered with one click. Pasting the key itself stays possible (a link on the card), for a
+// student with their own license or when Bernd hasn't put this year's license in yet.
+struct HelpLayer final : juce::Component {
+    // license: password -> saved; ready (the saved password opened it) -> saved; paste -> saved
+    // soundly: password -> code; code; moodle (no vault)
+    enum State { password, saved, ready, paste, code, moodle };
+
+    HelpLayer(MainComponent& o, int k) : m(o), kind(k) {
+        setWantsKeyboardFocus(true);
+        keyBox.setBorder({});
+        keyBox.onTextChange = [this] { if (problem.isNotEmpty()) { problem.clear(); place(); repaint(); } };
+        keyBox.onReturnKey = [this] { if (st == password) go(); };
+        addChildComponent(keyBox);
+        const bool locked = !m.snap.manifest.vault.empty();
+        if (kind == MainComponent::licenseHelp)
+            st = m.unlockedOk && m.unlocked.reaper.isNotEmpty() ? ready : locked ? password : paste;
+        else st = m.unlockedOk ? code : locked ? password : moodle;
+        setState(st);
+    }
+    void setState(State s) {
+        st = s;
+        const bool pw = st == password, pasting = st == paste;
+        keyBox.setMultiLine(pasting, true);
+        keyBox.setReturnKeyStartsNewLine(pasting);
+        keyBox.setScrollbarsShown(pasting);
+        keyBox.setPasswordCharacter(pw ? (juce::juce_wchar)0x2022 : 0);
+        keyBox.setIndents(pasting ? 10 : 12, pasting ? 8 : 9);
+        keyBox.clear();
+        look();
+        place();
+        if (keyBox.isVisible()) keyBox.grabKeyboardFocus();
+        repaint();
+    }
+    void look() {
+        const auto& L = Look::get();
+        const auto& p = L.pal();
+        keyBox.setFont(st == paste ? L.mono(12.0f) : L.sans(14.0f));
+        keyBox.setColour(juce::TextEditor::textColourId, p.ink);
+        keyBox.setColour(juce::TextEditor::backgroundColourId, juce::Colours::transparentBlack);
+        keyBox.setColour(juce::TextEditor::outlineColourId, juce::Colours::transparentBlack);
+        keyBox.setColour(juce::TextEditor::focusedOutlineColourId, juce::Colours::transparentBlack);
+        keyBox.setColour(juce::TextEditor::highlightColourId, p.accent.withAlpha(0.3f));
+        keyBox.setColour(juce::TextEditor::highlightedTextColourId, p.ink);
+        keyBox.setColour(juce::CaretComponent::caretColourId, p.accent);
+        keyBox.applyColourToAllText(p.ink, true);
+        keyBox.setTextToShowWhenEmpty(st == paste ? "Paste your REAPER license key here" : "Assembler password", p.sub);
+    }
+
+    static constexpr int W = 540, PADX = 32;
+    juce::Rectangle<int> card() const {
+        const int w = juce::jmin(W, getWidth() - 80);
+        const int h = juce::jmin(lay(nullptr, { 0, 0, w, 2000 }), getHeight() - 40);
+        return { (getWidth() - w) / 2, (getHeight() - h) / 2, w, h };
+    }
+
+    struct Btn { juce::Rectangle<int> r; int id; };
+    enum { bCancel = 1, bGo, bFile, bCopy, bOpen, bPaste, bBack };
+    mutable std::vector<Btn> btns;
+
+    juce::String year() const {
+        const auto& lb = m.snap.manifest.vault.label;
+        return lb.isNotEmpty() ? " for " + lb : juce::String();
+    }
+
+    // lays out (g == nullptr) or draws the card into r; returns its height
+    int lay(juce::Graphics* g, juce::Rectangle<int> r) const {
+        const auto& L = Look::get();
+        const auto& p = L.pal();
+        if (g == nullptr) btns.clear();
+        const int x = r.getX() + PADX, tw = r.getWidth() - 2 * PADX;
+        int y = r.getY() + 28;
+        const bool lic = kind == MainComponent::licenseHelp;
+        const ItemDef* it = m.snap.item(lic ? "reaper" : "soundly");
+        const bool renew = lic && m.newLicenseWaiting();
+        const juce::String title = lic ? (st == saved ? juce::String("REAPER is activated") : renew ? juce::String("New REAPER license") : juce::String("Activate REAPER"))
+                                       : juce::String("Activate Soundly");
+        const juce::String sub = lic ? (st == saved ? juce::String("Your license is saved on this computer.")
+                                        : renew ? "Your teacher put in the license" + year() + "."
+                                        : juce::String("Optional: only if REAPER still asks for a license."))
+                                     : juce::String("Soundly takes the code in its own window.");
+        if (g != nullptr) {
+            const juce::Rectangle<float> ic((float)x, (float)y, 40, 40);
+            if (it != nullptr) m.paintThumb(*g, *it, ic, 10.0f);
+            else if (L.appIcon() != nullptr) L.appIcon()->drawWithin(*g, ic, juce::RectanglePlacement::centred, 1.0f);
+            g->setColour(p.ink); g->setFont(L.sans(20.0f, 700));
+            g->drawText(title, x + 54, y - 1, tw - 54, 24, juce::Justification::centredLeft, true);
+            g->setColour(p.sub); g->setFont(L.sans(13.0f));
+            g->drawText(sub, x + 54, y + 22, tw - 54, 18, juce::Justification::centredLeft, true);
+        }
+        y += 40 + 18;
+        if (g != nullptr) { g->setColour(p.line); g->fillRect(x, y, tw, 1); }
+        y += 18;
+
+        // numbered steps, like the "Almost done" note
+        const auto steps = [&](const std::vector<std::pair<juce::String, juce::String>>& list) {
+            int num = 1;
+            for (auto& s : list) {
+                const float th = para(nullptr, s.first, 13.5f, p.ink, 0, 0, (float)(tw - 32));
+                const float dh = s.second.isEmpty() ? 0.0f : para(nullptr, s.second, 12.5f, p.sub, 0, 0, (float)(tw - 32));
+                if (g != nullptr) {
+                    const juce::Rectangle<float> c((float)x, (float)y + 2, 22, 22);
+                    g->setColour(p.accent); g->drawEllipse(c.reduced(0.75f), 1.5f);
+                    g->setFont(L.sans(12.0f, 700)); g->drawText(juce::String(num), c, juce::Justification::centred, false);
+                    para(g, s.first, 13.5f, p.ink, (float)x + 32, (float)y + 3, (float)(tw - 32));
+                    if (dh > 0) para(g, s.second, 12.5f, p.sub, (float)x + 32, (float)y + 5 + th, (float)(tw - 32));
+                }
+                y += juce::jmax(24, (int)(th + dh) + 4) + 10;
+                num++;
+            }
+        };
+        const auto button = [&](juce::Rectangle<int> b, const juce::String& label, int style, int id) {
+            if (g == nullptr) { btns.push_back({ b, id }); return; }
+            const bool hov = hover == id;
+            if (style == 1) {
+                g->setColour(hov ? p.accent.darker(0.12f) : p.accent);
+                g->fillRoundedRectangle(b.toFloat(), 9.0f);
+                g->setColour(juce::Colours::white);
+            } else if (style == 2) {   // a link: text only
+                g->setColour(hov ? p.ink : p.accent);
+                g->setFont(L.sans(12.5f, 700));
+                g->drawText(label, b, juce::Justification::centredLeft, false);
+                return;
+            } else {
+                g->setColour(p.line); g->drawRoundedRectangle(b.toFloat().reduced(0.6f), 9.0f, 1.2f);
+                g->setColour(p.ink.withMultipliedAlpha(hov ? 0.75f : 1.0f));
+            }
+            g->setFont(L.sans(13.0f, 700));
+            g->drawText(label, b, juce::Justification::centred, false);
+        };
+        const auto bw = [&](const juce::String& s) { return (int)textW(L.sans(13.0f, 700), s) + 48; };
+        const auto lw = [&](const juce::String& s) { return (int)textW(L.sans(12.5f, 700), s) + 6; };
+        const auto box = [&](int h) {
+            boxArea = { x, y, tw, h };
+            if (g != nullptr) {
+                g->setColour(problem.isNotEmpty() ? p.redText : p.line);
+                g->drawRoundedRectangle(boxArea.toFloat().reduced(0.6f), 9.0f, problem.isNotEmpty() ? 1.6f : 1.2f);
+            }
+            y += h + 8;
+            if (problem.isNotEmpty()) y += (int)para(g, problem, 12.5f, p.redText, (float)x, (float)y, (float)tw) + 4;
+        };
+        // the buttons on the right: [second] [first]; the link (if any) on the left
+        const auto foot = [&](const juce::String& first, int firstId, const juce::String& second, int secondId, const juce::String& link, int linkId) {
+            const int w1 = juce::jmax(bw(first), 96);
+            button({ r.getRight() - PADX - w1, y, w1, 38 }, first, 1, firstId);
+            if (second.isNotEmpty()) { const int w2 = bw(second); button({ r.getRight() - PADX - w1 - 10 - w2, y, w2, 38 }, second, 0, secondId); }
+            if (link.isNotEmpty()) button({ x, y, lw(link), 38 }, link, 2, linkId);
+            y += 38 + 26;
+        };
+        const juce::String busyText = "Checking" + kEllipsis.trimStart();
+
+        if (lic && st == saved) {
+            steps({ { "Is REAPER open? Quit it and open it again", "REAPER reads the license when it starts." },
+                    { "REAPER doesn't ask for a license any more", "Your settings, projects and shortcuts stay as they are." } });
+            y += 8;
+            foot("OK", bGo, {}, 0, {}, 0);
+            return y - r.getY();
+        }
+        if (lic && st == ready) {
+            steps({ { renew ? "Click *Update license*" : "Click *Activate*",
+                      "Assembler puts the license" + year() + " where REAPER looks for it. Nothing else changes." },
+                    { "Restart REAPER if it is open", "REAPER reads the license when it starts." } });
+            y += 8;
+            foot(busy ? busyText : renew ? juce::String("Update license") : juce::String("Activate"), bGo, "Cancel", bCancel, {}, 0);
+            return y - r.getY();
+        }
+        if (st == password) {
+            steps({ { "Type the Assembler password", lic ? "It is in your REAPER course on Moodle. You type it only once on this computer."
+                                                         : "It is in your Soundly course on Moodle. You type it only once on this computer." },
+                    { lic ? "Click *Activate*" : "Click *Show my code*",
+                      lic ? "Assembler unlocks the license" + year() + " and saves it where REAPER looks for it."
+                          : "Assembler shows the Soundly code that is meant for you." } });
+            y += 2;
+            box(42);
+            y += 12;
+            if (lic) foot(busy ? busyText : juce::String("Activate"), bGo, "Cancel", bCancel, "Paste a key instead", bPaste);
+            else foot(busy ? busyText : juce::String("Show my code"), bGo, "Close", bCancel, {}, 0);
+            return y - r.getY();
+        }
+        if (lic) {   // paste the key itself
+            steps({ { "Copy your license key", "From the mail you got with your own license, or from Moodle. Copy the whole key." },
+                    { "Paste it into the box and click *Activate*", "Assembler saves it where REAPER looks for it." } });
+            y += 2;
+            box(118);
+            y += 4;
+            y += (int)para(g, "Your key stays on this computer. Assembler sends it nowhere.", 12.0f, p.sub, (float)x, (float)y, (float)tw) + 18;
+            const juce::String fl = "Choose file" + kEllipsis.trimStart();
+            const int wf = bw(fl);
+            button({ x, y, wf, 38 }, fl, 0, bFile);
+            if (!m.snap.manifest.vault.empty()) {
+                const juce::String bl = "Use the password";
+                button({ x + wf + 16, y, lw(bl), 38 }, bl, 2, bBack);
+            }
+            foot("Activate", bGo, "Cancel", bCancel, {}, 0);
+            return y - r.getY();
+        }
+        // Soundly: the steps, then the code (or where to find it)
+        const juce::String c = m.unlocked.soundly;
+        const bool show = st == code && c.isNotEmpty();
+        steps({ { "Open *Soundly*", "Click *Open Soundly* below, or find it with your other apps." },
+                { "Sign in with your Soundly account", "No account yet? Create a free one in the app." },
+                { "Enter the activation code", show ? juce::String("Copy it here and paste it where Soundly asks for a code.")
+                                              : st == code ? juce::String("There is no Soundly code for you this year yet. Ask your teacher.")
+                                                           : juce::String("Your code is in your Soundly course on Moodle. Paste it where Soundly asks for a code.") } });
+        if (show) {
+            y += 2;
+            const juce::String cl = copied ? juce::String("Copied") : juce::String("Copy code");
+            const int wc = juce::jmax(bw("Copy code"), bw("Copied"));
+            const juce::Rectangle<int> cb(x, y, tw, 52);
+            if (g != nullptr) {
+                g->setColour(p.line); g->drawRoundedRectangle(cb.toFloat().reduced(0.6f), 9.0f, 1.2f);
+                g->setColour(p.sub); g->setFont(L.sans(11.5f, 700));
+                g->drawText(m.unlocked.role == "teacher" ? "YOUR CODE (TEACHERS)" : "YOUR CODE", x + 16, y + 8, tw - wc - 40, 14, juce::Justification::centredLeft, false);
+                g->setColour(p.ink); g->setFont(L.mono(15.0f));
+                g->drawText(c, x + 16, y + 22, tw - wc - 40, 22, juce::Justification::centredLeft, true);
+            }
+            button({ cb.getRight() - 8 - wc, y + 8, wc, 36 }, cl, 0, bCopy);
+            y += 52 + 12;
+        }
+        y += 12;
+        foot("Open Soundly", bOpen, "Close", bCancel, {}, 0);
+        return y - r.getY();
+    }
+
+    void paint(juce::Graphics& g) override {
+        const auto& L = Look::get();
+        const auto& p = L.pal();
+        const auto r = card();
+        g.setColour(juce::Colours::black.withAlpha(L.isDark() ? 0.55f : 0.28f));
+        g.fillAll();
+        juce::DropShadow(juce::Colours::black.withAlpha(0.22f), 28, { 0, 8 }).drawForRectangle(g, r);
+        g.setColour(p.bg);
+        g.fillRoundedRectangle(r.toFloat(), 14.0f);
+        g.setColour(p.line);
+        g.drawRoundedRectangle(r.toFloat().reduced(0.5f), 14.0f, 1.0f);
+        lay(&g, r);
+    }
+    void resized() override { place(); }
+    void place() {
+        boxArea = {};
+        lay(nullptr, card());
+        keyBox.setVisible(st == password || (kind == MainComponent::licenseHelp && st == paste));
+        keyBox.setBounds(boxArea.reduced(2));
+    }
+    int btnAt(juce::Point<int> pt) const {
+        for (auto& b : btns) if (b.r.contains(pt)) return b.id;
+        return 0;
+    }
+    void mouseMove(const juce::MouseEvent& e) override {
+        const int h = btnAt(e.getPosition());
+        setMouseCursor(h ? juce::MouseCursor::PointingHandCursor : juce::MouseCursor::NormalCursor);
+        if (h != hover) { hover = h; repaint(); }
+    }
+    void mouseExit(const juce::MouseEvent&) override { if (hover) { hover = 0; repaint(); } }
+    void mouseWheelMove(const juce::MouseEvent&, const juce::MouseWheelDetails&) override {}
+    void mouseUp(const juce::MouseEvent& e) override {
+        if (!e.mouseWasClicked()) return;
+        switch (btnAt(e.getPosition())) {
+            case bCancel: m.closeHelp(); return;
+            case bGo: go(); return;
+            case bFile: chooseFile(); return;
+            case bPaste: problem.clear(); setState(paste); return;
+            case bBack: problem.clear(); setState(password); return;
+            case bCopy:
+                juce::SystemClipboard::copyTextToClipboard(m.unlocked.soundly);
+                copied = true; place(); repaint();
+                return;
+            case bOpen: m.openSoundly(); return;
+            default: return;
+        }
+    }
+    bool keyPressed(const juce::KeyPress& k) override {
+        if (k == juce::KeyPress::escapeKey) m.closeHelp();
+        return true;
+    }
+    void go() {
+        if (busy) return;
+        if (st == saved) { m.closeHelp(); return; }
+        if (st == ready) {
+            if (m.applyUnlockedLicense(problem)) setState(saved);
+            else { place(); repaint(); }
+            return;
+        }
+        if (st == paste) { activatePasted(keyBox.getText()); return; }
+        if (st == password) {
+            const juce::String pw = keyBox.getText();
+            if (pw.isEmpty()) { problem = "Please type the password first."; place(); repaint(); return; }
+            // opening takes a moment on purpose (it makes guessing slow): in the background, the card says "Checking ..."
+            busy = true; repaint();
+            const Vault v = m.snap.manifest.vault;
+            juce::Thread::launch([w = juce::Component::SafePointer<HelpLayer>(this), v, pw] {
+                VaultValues vv;
+                const bool ok = openVault(v, pw, vv);
+                juce::MessageManager::callAsync([w, ok, vv, pw] { if (w != nullptr) w->opened(ok, vv, pw); });
+            });
+        }
+    }
+    void opened(bool ok, const VaultValues& vv, const juce::String& pw) {
+        busy = false;
+        if (!ok) { problem = "This password doesn't fit. Please check it on Moodle (capital letters count)."; place(); repaint(); return; }
+        m.unlocked = vv; m.unlockedOk = true;
+        settings().setValue("vault.password", pw);
+        settings().saveIfNeeded();
+        if (kind == MainComponent::soundlyHelp) { setState(code); m.relayout(); return; }
+        if (vv.reaper.isEmpty()) { setState(paste); problem = "There is no REAPER license for you this year yet. Paste a key, or ask your teacher."; place(); repaint(); return; }
+        if (m.applyUnlockedLicense(problem)) setState(saved);
+        else { place(); repaint(); }
+    }
+    void activatePasted(const juce::String& text) {
+        problem = writeReaperLicense(text);
+        if (problem.isEmpty()) { setState(saved); m.relayout(); }
+        else { place(); repaint(); }
+    }
+    // a reaper-license.rk the student saved from the mail: the same as pasting its text
+    void chooseFile() {
+        chooser = std::make_unique<juce::FileChooser>("Choose your REAPER license file",
+                                                      juce::File::getSpecialLocation(juce::File::userHomeDirectory).getChildFile("Downloads"), "*.rk;*.txt");
+        chooser->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
+                             [w = juce::Component::SafePointer<HelpLayer>(this)](const juce::FileChooser& fc) {
+            if (w == nullptr || !fc.getResult().existsAsFile()) return;
+            const juce::File f = fc.getResult();
+            if (f.getSize() > 64000) { w->problem = "This file is much bigger than a REAPER license file."; w->place(); w->repaint(); return; }
+            w->keyBox.setText(f.loadFileAsString(), false);
+            w->activatePasted(w->keyBox.getText());
+        });
+    }
+
+    MainComponent& m;
+    int kind;
+    State st = password;
+    int hover = 0;
+    bool copied = false, busy = false;
+    juce::String problem;
+    mutable juce::Rectangle<int> boxArea;
+    juce::TextEditor keyBox;
+    std::unique_ptr<juce::FileChooser> chooser;
+};
+
+static void restyleHelp(juce::Component* layer) {
+    if (auto* h = dynamic_cast<HelpLayer*>(layer)) { h->look(); h->repaint(); }
+}
+
+void MainComponent::showHelp(int kind) {
+    closeHelp();
+    auto layer = std::make_unique<HelpLayer>(*this, kind);
+    addAndMakeVisible(*layer);
+    layer->setBounds(getLocalBounds());
+    layer->toFront(true);
+    auto* h = static_cast<HelpLayer*>(layer.get());
+    helpLayer = std::move(layer);
+    if (h->keyBox.isVisible()) h->keyBox.grabKeyboardFocus();
+}
+
+void MainComponent::closeHelp() {
+    if (helpLayer == nullptr) return;
+    removeChildComponent(helpLayer.get());
+    // (deleted later: closeHelp is called from the layer's own mouse handler)
+    juce::MessageManager::callAsync([c = std::shared_ptr<juce::Component>(helpLayer.release())] {});
+    repaint();
+}
+
+void MainComponent::setTestHelp(int kind, const juce::String& pasted, int state, const juce::String& error) {
+    showHelp(kind);
+    auto* h = static_cast<HelpLayer*>(helpLayer.get());
+    if (state >= 0) h->setState((HelpLayer::State)state);
+    h->keyBox.setText(pasted, false);
+    h->problem = error;
+    if (state == HelpLayer::saved) setTestLicensed(true);   // saved: the button in the list is gone
+    h->place();
+}
+
+bool MainComponent::reaperActivated() const { return testLicensed >= 0 ? testLicensed == 1 : reaperLicensed(); }
+
+bool MainComponent::reaperHere() const {
+    const ItemDef* it = snap.item("reaper");
+    return it != nullptr && isInstalled(*it);
+}
+
+static juce::String keyHash(const juce::String& key) { return juce::SHA256(key.trim().toUTF8()).toHexString(); }
+
+// Rationale (2026-12-21, request): "the licenses change every year" (Bernd). Assembler offers the new license only
+// to students whose REAPER license came from Assembler (it remembers which one); a student with an own license is
+// never asked, and neither is someone who already has this year's license.
+bool MainComponent::newLicenseWaiting() const {
+    if (testMode) return testNewLicense;
+    if (!unlockedOk || unlocked.reaper.isEmpty() || !reaperActivated()) return false;
+    const juce::String applied = settings().getValue("license.applied");
+    if (applied.isEmpty()) return false;
+    const juce::String now = keyHash(unlocked.reaper);
+    return now != applied && keyHash(reaperLicenseFile().loadFileAsString()) != now;
+}
+
+bool MainComponent::applyUnlockedLicense(juce::String& problem) {
+    problem = writeReaperLicense(unlocked.reaper);
+    if (problem.isNotEmpty()) return false;
+    settings().setValue("license.applied", keyHash(unlocked.reaper));
+    settings().saveIfNeeded();
+    relayout();
+    return true;
+}
+
+// the password saved on this computer opens this year's vault in the background (it takes a moment on purpose)
+void MainComponent::unlockWithSaved() {
+    if (testMode || snap.manifest.vault.empty()) return;
+    const juce::String pw = settings().getValue("vault.password");
+    if (pw.isEmpty()) return;
+    const Vault v = snap.manifest.vault;
+    juce::Thread::launch([w = juce::WeakReference<MainComponent>(this), v, pw] {
+        VaultValues vv;
+        const bool ok = openVault(v, pw, vv);
+        juce::MessageManager::callAsync([w, ok, vv] {
+            if (w == nullptr) return;
+            w->unlockedOk = ok;
+            w->unlocked = ok ? vv : VaultValues();
+            w->relayout();
+        });
+    });
+}
+
+void MainComponent::openSoundly() const {
+#if JUCE_MAC
+    for (auto f : { juce::File("/Applications/Soundly.app"),
+                    juce::File::getSpecialLocation(juce::File::userHomeDirectory).getChildFile("Applications/Soundly.app") })
+        if (f.isDirectory()) { f.startAsProcess(); return; }
+#elif JUCE_WINDOWS
+    const auto local = juce::File::getSpecialLocation(juce::File::userApplicationDataDirectory).getSiblingFile("Local");
+    for (auto f : { local.getChildFile("Programs/Soundly/Soundly.exe"),
+                    juce::File::getSpecialLocation(juce::File::globalApplicationsDirectory).getChildFile("Soundly/Soundly.exe"),
+                    juce::File::getSpecialLocation(juce::File::globalApplicationsDirectoryX86).getChildFile("Soundly/Soundly.exe") })
+        if (f.existsAsFile()) { f.startAsProcess(); return; }
+#endif
+}
+
 void MainComponent::closeNote() {
     noteGroups.clear();
     noteHover = false;
@@ -1393,7 +1875,11 @@ void MainComponent::buildAfterNote() {
         const auto f = runStatus.find(id);
         const ItemDef* it = snap.item(id);
         if (f == runStatus.end() || f->second.phase != ItemStatus::done || it == nullptr) continue;
-        if (const Guide* gd = guideFor(id); gd != nullptr && !runUninstall) noteGroups.push_back({ id, gd->title, gd->steps });
+        if (const Guide* gd = guideFor(id); gd != nullptr && !runUninstall) {
+            noteGroups.push_back({ id, gd->title, gd->steps });
+            // REAPER has its license already (from before, or entered in Assembler): no need to ask (2026-12-21, request)
+            if (id == "reaper" && reaperActivated() && noteGroups.back().steps.size() > 1) noteGroups.back().steps.pop_back();
+        }
         if (it->isFiles() || it->installType == "dylib" || it->installType == "dll") restart = true;
         if (it->isPlugin()) scanPlugins = true;
     }
@@ -1664,6 +2150,8 @@ void MainComponent::mouseUp(const juce::MouseEvent& e) {
             }
             break;
         case untickAll: untickEverything(); break;
+        case licBtn: showHelp(licenseHelp); break;
+        case soundlyBtn: showHelp(soundlyHelp); break;
         case updKeys: {
             if (mode != picking) break;
             const auto items = shortcutItems();
@@ -1739,12 +2227,18 @@ void MainComponent::showCardMenu(int index) {
     m.addItem(1, "What's new", page.isNotEmpty());
     m.addItem(2, "Open manual", it.manual.isNotEmpty());
     if (it.isFiles()) m.addItem(3, "Show where the files went", readRecord(it.id).files.size() > 0);
+    // (2026-12-21, request: the license and code help also from the card, for students who skipped it after the install)
+    if (it.id == "reaper") m.addItem(4, newLicenseWaiting() ? "Update REAPER license" + kEllipsis : reaperActivated() ? "REAPER license (already entered)" : "Enter REAPER license" + kEllipsis,
+                                     reaperHere() && (!reaperActivated() || newLicenseWaiting()));
+    if (it.id == "soundly") m.addItem(5, "Activate Soundly" + kEllipsis, isInstalled(it));
     m.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(this).withMousePosition(),
                     [w = juce::WeakReference<MainComponent>(this), it, page](int choice) {
         if (w == nullptr) return;
         if (choice == 1) w->openUrl(page);
         if (choice == 2) w->openUrl(it.manual);
         if (choice == 3) { const auto rec = readRecord(it.id); if (rec.files.size() > 0) juce::File(rec.files[0]).revealToUser(); }
+        if (choice == 4) w->showHelp(licenseHelp);
+        if (choice == 5) w->showHelp(soundlyHelp);
     });
 }
 
