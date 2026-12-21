@@ -209,6 +209,10 @@ bool Catalog::parse(const juce::String& json, Manifest& m) {
 #endif
                     d.admin = false;
                     d.winArgs.clear();
+                    // Why (2026-12-21, Bernd's decision on the card "Version festhaltbar"): Bernd can hold SWS or ReaPack at
+                    // one version in his admin (e.g. until he has tried a new SWS himself). Empty = the newest stable one.
+                    const juce::String pin = str(src, "version");
+                    d.version = pin.containsOnly("0123456789.") && plainTag(pin) && pin.containsAnyOf("0123456789") ? pin : juce::String();
                 }
                 if (!knownType(d.installType)) continue;       // (the page that tells the newest version is Assembler's own business)
             } else if (d.source == "files") {
@@ -505,7 +509,7 @@ static Remote fetchReaper(const ItemDef& it, const Cancelled& cancelled) {
 // version's file for the given system ("darwin-arm64", "darwin64", "win64") and when it went online.
 // The extension file only: sources with a type of their own (ReaPack's or SWS's scripts and data) are left out.
 bool Catalog::readReaPackIndex(const juce::String& text, const juce::String& package, const juce::String& platform,
-                               juce::String& version, juce::String& link, juce::String& time) {
+                               juce::String& version, juce::String& link, juce::String& time, const juce::String& wanted) {
     version.clear(); link.clear(); time.clear();
     auto xml = juce::XmlDocument::parse(text);
     if (xml == nullptr || !xml->hasTagName("index")) return false;
@@ -517,6 +521,7 @@ bool Catalog::readReaPackIndex(const juce::String& text, const juce::String& pac
     for (auto* v : pkg->getChildWithTagNameIterator("version")) {
         const juce::String name = v->getStringAttribute("name");
         if (!name.containsOnly("0123456789.") || !plainTag(name)) continue;   // betas and release candidates are left out
+        if (wanted.isNotEmpty() && name != wanted) continue;                  // the version Bernd holds it at
         if (version.isNotEmpty() && !newer(name, version)) continue;
         juce::String l;
         for (auto* src : v->getChildWithTagNameIterator("source")) {
@@ -539,7 +544,7 @@ bool Catalog::readReaPackIndex(const juce::String& text, const juce::String& pac
 // GitHub copy may stop getting new versions - it is only the fallback).
 // The newest stable version in a ReaPack package list and this system's file of it (first list that answers)
 static Remote fetchFromReaPackIndex(const juce::StringArray& urls, const juce::String& package, const juce::String& page,
-                                    const Cancelled& cancelled) {
+                                    const juce::String& wanted, const Cancelled& cancelled) {
     Remote r;
     juce::String body; int status = 0;
     bool got = false;
@@ -559,7 +564,11 @@ static Remote fetchFromReaPackIndex(const juce::StringArray& urls, const juce::S
     const juce::String platform = "darwin64";
 #endif
     juce::String best, link, time;
-    if (!Catalog::readReaPackIndex(body, package, platform, best, link, time)) { r.state = 2; r.error = "no version for this computer"; return r; }
+    if (!Catalog::readReaPackIndex(body, package, platform, best, link, time, wanted)) {
+        r.state = 2;
+        r.error = wanted.isNotEmpty() ? "version " + wanted + " is not in the list" : juce::String("no version for this computer");
+        return r;
+    }
     r.version = best;
     r.asset = link;
     r.page = page;
@@ -573,9 +582,9 @@ static Remote fetchFromReaPackIndex(const juce::StringArray& urls, const juce::S
     return r;
 }
 
-static Remote fetchReaPack(const Cancelled& cancelled) {
+static Remote fetchReaPack(const ItemDef& it, const Cancelled& cancelled) {
     return fetchFromReaPackIndex({ "https://reapack.com/index.xml", "https://raw.githubusercontent.com/cfillion/reapack/master/index.xml" },
-                                 "ReaPack.ext", "https://reapack.com/", cancelled);
+                                 "ReaPack.ext", "https://reapack.com/", it.version, cancelled);
 }
 
 // Why (2026-12-21, Bernd's decision on the ReaPack card: "SWS bleibt, direkt als Datei"): SWS used to come from
@@ -586,10 +595,9 @@ static Remote fetchReaPack(const Cancelled& cancelled) {
 // fail) and leaving SWS to ReaPack (students would have to install it themselves, Assembler couldn't show its state).
 // Left out on purpose: SWS's Python helper (sws.py, only for Python ReaScripts) and the groove templates of its
 // Fingers tools - both optional extras the course doesn't use.
-static Remote fetchSws(const Cancelled& cancelled) {
-    Remote r = fetchFromReaPackIndex({ "https://raw.githubusercontent.com/ReaTeam/Extensions/master/index.xml" },
-                                     "reaper-oss_SWS.ext", "https://www.sws-extension.org/", cancelled);
-    return r;
+static Remote fetchSws(const ItemDef& it, const Cancelled& cancelled) {
+    return fetchFromReaPackIndex({ "https://raw.githubusercontent.com/ReaTeam/Extensions/master/index.xml" },
+                                 "reaper-oss_SWS.ext", "https://www.sws-extension.org/", it.version, cancelled);
 }
 
 Remote Catalog::fetch(const ItemDef& it, const std::map<juce::String, KnownTool>& known) {
@@ -611,8 +619,8 @@ Remote Catalog::fetch(const ItemDef& it, const std::map<juce::String, KnownTool>
         return r;
     }
     if (it.source == "reaper") return fetchReaper(it, cancelled);
-    if (it.source == "sws") return fetchSws(cancelled);
-    if (it.source == "reapack") return fetchReaPack(cancelled);
+    if (it.source == "sws") return fetchSws(it, cancelled);
+    if (it.source == "reapack") return fetchReaPack(it, cancelled);
     if (it.source == "url") {
         r.asset = it.link;
         const Probe p = probe(it.link, 8000, cancelled);

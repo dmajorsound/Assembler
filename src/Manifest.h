@@ -45,7 +45,7 @@ struct ItemDef {
 
     juce::String source;                  // url | github | files
     juce::String detect;                  // url: auto (Assembler watches the link) | manual (Bernd types the version)
-    juce::String version;                 // url + manual: the version Bernd typed
+    juce::String version;                 // url + manual: the version Bernd typed; sws / reapack: the version he holds it at
     juce::String link;                    // url: this system's download link
     juce::String repo;                    // github: "owner/name"
     bool stableOnly = false;              // github: newest release without betas
@@ -127,8 +127,9 @@ public:
     // a Mac program file's header: 1 runs on the Apple chip, 0 Intel only, -1 unknown
     static int machoChip(const void* data, size_t size);
     // a package in a ReaPack package list (index.xml): newest stable version, its file for one system, when it went online
+    // (wanted: one exact version, the one Bernd holds it at; empty = the newest stable one)
     static bool readReaPackIndex(const juce::String& xml, const juce::String& package, const juce::String& platform,
-                                 juce::String& version, juce::String& link, juce::String& time);
+                                 juce::String& version, juce::String& link, juce::String& time, const juce::String& wanted = {});
 
 private:
     void run() override;

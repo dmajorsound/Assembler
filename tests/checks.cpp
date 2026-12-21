@@ -292,6 +292,11 @@ int main(int argc, char** argv) {
                "ReaPack: Apple chip gets the arm64 file");
         expect(ada::Catalog::readReaPackIndex(xml, "ReaPack.ext", "darwin64", v, l, t) && l.endsWith("x86_64.dylib"), "ReaPack: Intel Mac gets x86_64");
         expect(!ada::Catalog::readReaPackIndex(xml, "Other.ext", "win64", v, l, t), "ReaPack: a package that isn't in the list");
+        // (2026-12-21, Bernd's decision: the admin can hold it at one version)
+        expect(ada::Catalog::readReaPackIndex(xml, "ReaPack.ext", "darwin-arm64", v, l, t, "1.2.5") && v == "1.2.5" && l.contains("/v1.2.5/"),
+               "ReaPack: held at 1.2.5 gets exactly 1.2.5");
+        expect(!ada::Catalog::readReaPackIndex(xml, "ReaPack.ext", "win64", v, l, t, "1.2.5"), "ReaPack: a held version without a file for this computer");
+        expect(!ada::Catalog::readReaPackIndex(xml, "ReaPack.ext", "win64", v, l, t, "1.3rc1"), "ReaPack: a beta can't be held either");
         expect(!ada::Catalog::readReaPackIndex("<html>not a list</html>", "ReaPack.ext", "win64", v, l, t), "ReaPack: a web page instead of the list");
         // which REAPER is on a Mac: the file to pick depends on it (Intel-only REAPER on an Apple chip -> the Intel file)
         const uint8_t armThin[] = { 0xcf, 0xfa, 0xed, 0xfe, 0x0c, 0x00, 0x00, 0x01 };
@@ -323,6 +328,11 @@ int main(int argc, char** argv) {
                 "group": "REAPER", "kind": "extension", "source": { "type": "sws" },
                 "install": { "macType": "dmg", "winType": "exe", "winArgs": "/S", "admin": true, "detectMac": "extension reaper_sws" } } ] })json", old);
             expect(okOld && old.items.size() == 1 && old.items[0].installType == "dylib" && !old.items[0].admin, "SWS: an old list's \"dmg\" becomes a file copy");
+            ada::Manifest pinned;
+            ada::Catalog::parse(R"json({ "schema": 1, "revision": 5, "items": [ { "id": "sws", "name": "SWS Extension", "source": { "type": "sws", "version": "2.14.0.7" } },
+                { "id": "reapack", "name": "ReaPack", "source": { "type": "reapack", "version": "1.2;rm" } } ] })json", pinned);
+            expect(pinned.items.size() == 2 && pinned.items[0].version == "2.14.0.7" && pinned.items[1].version.isEmpty(),
+                   "SWS / ReaPack: the version Bernd holds them at is read, a bad one is ignored (newest stable)");
         }
         {   // a ReaPack entry as a plain link to the web page (like the admin page's old sample): Assembler's own way wins,
             // Bernd's texts and "hidden" stay
