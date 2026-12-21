@@ -37,6 +37,7 @@ public:
                       const std::map<juce::String, ItemStatus>& run, const std::vector<juce::String>& queue, bool uninstall,
                       const juce::String& query, const std::set<juce::String>& ticks);
     void setTestNote() { buildAfterNote(); repaint(); }   // the "Almost done" note after a run
+    void setTestKilohearts(bool opened) { khOpened = opened; relayout(); }   // as if Assembler had opened the Kilohearts Installer
     void setTestLog(bool blink, bool handled, const juce::File& saved) { blinkOn = blink; logHandled = handled; savedLog = saved; logBlinks = seriousFailures() ? 8 : 0; repaint(); }
 
 private:
@@ -157,6 +158,7 @@ private:
     juce::String runLine;
     std::map<juce::String, bool> doneKeys;
     bool foundKilohearts = false;
+    bool khOpened = false;                       // Assembler opened the Kilohearts Installer after this run (its steps show)
     bool testMode = false;
     bool messageLater = false, selfLater = false;
 
