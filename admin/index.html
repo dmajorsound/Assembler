@@ -133,6 +133,17 @@ input.mono,.mono input{font-size:13px}
 a{color:var(--accent)}
 #toast{position:fixed;left:50%;bottom:22px;transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:10px 16px;border-radius:9px;font-size:13px;font-weight:600;opacity:0;pointer-events:none;transition:opacity .2s;z-index:40;max-width:90vw}
 #toast.show{opacity:1}
+/* Classes tab: Bernd's own list of class names and passwords */
+.cls{display:grid;grid-template-columns:minmax(110px,.8fr) minmax(150px,1.1fr) minmax(120px,1.3fr) 84px;gap:10px;align-items:center;padding:10px 20px;border-bottom:1px solid var(--line)}
+.cls.head{padding-top:14px;padding-bottom:6px;font-size:11.5px;font-weight:700;color:var(--sub)}
+.cls .pw{display:flex;gap:6px;align-items:center;min-width:0}
+.cls .pw input{flex:1;min-width:0}
+.cls .pw .btn{height:36px}
+.cls .btn,.undo .btn{margin-top:0;display:inline-flex;align-items:center;justify-content:center}
+.cls .acts{display:flex;gap:4px;align-items:center;white-space:nowrap}
+.undo{display:flex;align-items:center;gap:12px;margin:12px 20px 0;padding:8px 14px;border:1.2px solid var(--line);border-radius:9px;font-size:13px}
+.undo span{flex:1}
+@media (max-width:640px){.cls{grid-template-columns:1fr 1fr}.cls .pw{grid-column:2}.cls .nt{grid-column:1 / span 2}.cls .acts{grid-column:1 / span 2;justify-content:flex-end}.cls.head{display:none}}
 @media (max-width:640px){
  .conn{display:none}.two{grid-template-columns:1fr}
  .row .main{grid-template-columns:34px 1fr auto}.row .meta{display:none}.row .stt{min-width:0}
@@ -161,6 +172,9 @@ a{color:var(--accent)}
   <button type="button" role="tab" id="t-toolkit" data-tab="toolkit" aria-selected="true">Toolkit</button>
   <button type="button" role="tab" id="t-message" data-tab="message" aria-selected="false">Message</button>
   <button type="button" role="tab" id="t-licenses" data-tab="licenses" aria-selected="false">Licenses</button>
+  <!-- Rationale (2026-12-21, request): Bernd wants to look up and change the class names and passwords he gives out.
+       He chose a list for himself only, so it is its own tab and never part of what gets published. -->
+  <button type="button" role="tab" id="t-classes" data-tab="classes" aria-selected="false">Classes</button>
   <button type="button" role="tab" id="t-publish" data-tab="publish" aria-selected="false">Publish<span class="badge" id="badge" hidden>0</span></button>
   <button type="button" role="tab" id="t-settings" data-tab="settings" aria-selected="false">GitHub</button>
 </nav>
@@ -168,6 +182,7 @@ a{color:var(--accent)}
   <section class="pane" id="p-toolkit" role="tabpanel" aria-labelledby="t-toolkit"></section>
   <section class="pane" id="p-message" role="tabpanel" aria-labelledby="t-message" hidden></section>
   <section class="pane" id="p-licenses" role="tabpanel" aria-labelledby="t-licenses" hidden></section>
+  <section class="pane" id="p-classes" role="tabpanel" aria-labelledby="t-classes" hidden></section>
   <section class="pane" id="p-publish" role="tabpanel" aria-labelledby="t-publish" hidden></section>
   <section class="pane" id="p-settings" role="tabpanel" aria-labelledby="t-settings" hidden></section>
 </main>
@@ -281,8 +296,8 @@ function refreshBadge(){var n=changes().total;var b=$("badge");b.hidden=!n;b.tex
 /* ---------------------------------------------------------------- render */
 function render(){
  [].forEach.call(document.querySelectorAll("[data-tab]"),function(b){b.setAttribute("aria-selected",b.dataset.tab===S.tab)});
- ["toolkit","message","licenses","publish","settings"].forEach(function(t){$("p-"+t).hidden=t!==S.tab});
- renderConn();renderToolkit();renderMessage();renderLicenses();renderPublish();renderSettings();refreshBadge();
+ ["toolkit","message","licenses","classes","publish","settings"].forEach(function(t){$("p-"+t).hidden=t!==S.tab});
+ renderConn();renderToolkit();renderMessage();renderLicenses();renderClasses();renderPublish();renderSettings();refreshBadge();
 }
 function renderConn(){
  var c=$("conn");
@@ -442,6 +457,68 @@ function lockLicenses(){
  var b=$("lLock");if(b){b.disabled=true;b.textContent="Locking …"}
  makeVault(L).then(function(v){S.draft.vault=v;renderLicenses();refreshBadge();toast("Locked. Publish to send it to Assembler.")})
   .catch(function(){toast("This browser cannot lock. Please use a current Chrome, Safari or Firefox.");renderLicenses()});
+}
+/* --------------------------------------------------------------- classes */
+// Rationale (2026-12-21, request, Bernd's decision): Bernd wants one place to look up and edit the class names and
+// passwords he hands out. He chose "only my list to look up" (Assembler itself does not use them). The list lives in
+// this browser's localStorage and nowhere else: manifest.json, the repository and dmajorsound.com are public, so a
+// password there could be read by anyone. Rejected: putting the list (even encrypted) into the public repository,
+// because a short class password in a public file can be guessed offline. "Save a copy" / "Load a copy" move it to
+// another computer and keep a backup, since clearing the browser's data would delete the list.
+var CLS_KEY="assembler-admin-classes";
+var C={list:[],show:false,undo:null};
+try{var cs=JSON.parse(localStorage.getItem(CLS_KEY)||"null");if(cs&&Array.isArray(cs.classes))C.list=cs.classes}catch(e){}
+function saveClasses(){try{localStorage.setItem(CLS_KEY,JSON.stringify({v:1,classes:C.list}))}catch(e){toast("This browser does not let the page save the list.")}}
+function classById(id){for(var i=0;i<C.list.length;i++)if(C.list[i].id===id)return C.list[i];return null}
+function newClassId(){return "c"+Date.now().toString(36)+Math.random().toString(36).slice(2,6)}
+function renderClasses(){
+ var h='<div class="bar"><p>Your own list of class names and passwords, to look up and change. It is saved only in this browser on this computer. It is never published, so it never reaches GitHub, the website or Assembler.</p><button type="button" class="btn" id="clAdd">Add class</button></div>';
+ if(C.undo)h+='<div class="undo" role="status"><span>Removed '+esc(C.undo.c.name||"a class")+'.</span><button type="button" class="btn sec small" id="clUndo">Undo</button></div>';
+ if(!C.list.length)h+='<div class="empty">No classes yet. Add the first one.</div>';
+ else{
+  h+='<div class="cls head"><span>Class</span><span>Password</span><span>Note</span><span></span></div>';
+  C.list.forEach(function(c){
+   var id=esc(c.id);
+   h+='<div class="cls"><input type="text" data-cl="name" data-id="'+id+'" value="'+esc(c.name)+'" maxlength="40" placeholder="e.g. 3AHITM" aria-label="Class name">'+
+    '<span class="pw"><input type="'+(C.show?"text":"password")+'" class="mono" data-cl="password" data-id="'+id+'" value="'+esc(c.password)+'" maxlength="80" autocomplete="off" aria-label="Password of '+esc(c.name||"this class")+'">'+
+    '<button type="button" class="btn sec small" data-clcopy="'+id+'">Copy</button></span>'+
+    '<input type="text" class="nt" data-cl="note" data-id="'+id+'" value="'+esc(c.note)+'" maxlength="120" placeholder="School year, Moodle course …" aria-label="Note">'+
+    '<span class="acts"><button type="button" class="btn danger small" data-cldel="'+id+'" aria-label="Remove '+esc(c.name||"this class")+'">Remove</button></span></div>';
+  });
+ }
+ h+='<div class="form" style="padding-top:16px;max-width:none">'+
+  chk("clShow","Show the passwords",C.show)+
+  '<div style="display:flex;gap:10px;flex-wrap:wrap;margin:6px 0 0"><button type="button" class="btn sec" id="clSave"'+(C.list.length?"":" disabled")+'>Save a copy …</button>'+
+  '<button type="button" class="btn sec" id="clLoad">Load a copy …</button><input type="file" id="clFile" accept=".json,application/json" hidden></div>'+
+  '<p class="note" style="padding:10px 0 0">Changes are saved as you type. To have the list on another computer, save a copy here and load it there. Keep the copy somewhere private: it holds the passwords in plain text.</p></div>';
+ $("p-classes").innerHTML=h;
+}
+function copyText(t){
+ if(navigator.clipboard&&navigator.clipboard.writeText)return navigator.clipboard.writeText(t);
+ return new Promise(function(ok,no){var a=document.createElement("textarea");a.value=t;document.body.appendChild(a);a.select();try{document.execCommand("copy");ok()}catch(e){no(e)}a.remove()});
+}
+function saveClassCopy(){
+ var b=new Blob([JSON.stringify({v:1,classes:C.list},null,2)+"\n"],{type:"application/json"});
+ var a=document.createElement("a");a.href=URL.createObjectURL(b);a.download="Assembler classes "+new Date().toISOString().slice(0,10)+".json";
+ document.body.appendChild(a);a.click();setTimeout(function(){URL.revokeObjectURL(a.href);a.remove()},500);
+}
+// Rationale (2026-12-21, request): loading a copy adds classes that are not in the list yet and updates the ones with the
+// same name, so a class typed only on this computer is not lost by loading a copy.
+function loadClassCopy(file){
+ var r=new FileReader();
+ r.onload=function(){
+  var d;try{d=JSON.parse(r.result)}catch(e){toast("This file is not a saved class list.");return}
+  var arr=d&&Array.isArray(d.classes)?d.classes:null;if(!arr){toast("This file is not a saved class list.");return}
+  var added=0,upd=0;
+  arr.forEach(function(x){
+   if(!x||typeof x!=="object")return;
+   var c={id:newClassId(),name:String(x.name||"").slice(0,40),password:String(x.password||"").slice(0,80),note:String(x.note||"").slice(0,120)};
+   var same=null;C.list.forEach(function(o){if(String(o.name).trim().toLowerCase()===c.name.trim().toLowerCase())same=o});
+   if(same){if(same.password!==c.password||same.note!==c.note){same.password=c.password;same.note=c.note;upd++}}else{C.list.push(c);added++}
+  });
+  saveClasses();renderClasses();toast(added+(added===1?" class":" classes")+" added, "+upd+" updated.");
+ };
+ r.readAsText(file);
 }
 
 /* ---------------------------------------------------------------- editor */
@@ -746,6 +823,13 @@ document.addEventListener("click",function(e){
  if(el.id==="lShow"){S.licShow=!S.licShow;renderLicenses();return}
  if(el.id==="lOut"){delete S.draft.vault;renderLicenses();refreshBadge();toast("The licenses go out with the next publish.");return}
  if(el.id==="cGo"){connect();return}
+ if(el.id==="clAdd"){C.undo=null;C.list.push({id:newClassId(),name:"",password:"",note:""});saveClasses();renderClasses();
+  var ins=document.querySelectorAll('#p-classes [data-cl="name"]');if(ins.length)ins[ins.length-1].focus();return}
+ if(el.dataset.clcopy){var cc=classById(el.dataset.clcopy);if(cc)copyText(cc.password).then(function(){toast("Password copied")},function(){toast("Could not copy. Show the passwords and copy it by hand.")});return}
+ if(el.dataset.cldel){var ci=C.list.indexOf(classById(el.dataset.cldel));if(ci>=0){C.undo={c:C.list[ci],at:ci};C.list.splice(ci,1);saveClasses();renderClasses()}return}
+ if(el.id==="clUndo"){if(C.undo){C.list.splice(Math.min(C.undo.at,C.list.length),0,C.undo.c);C.undo=null;saveClasses();renderClasses()}return}
+ if(el.id==="clSave"){saveClassCopy();return}
+ if(el.id==="clLoad"){$("clFile").click();return}
  if(el.id==="cOff"){S.connected=false;S.repoInfo=null;S.cfg.token="";try{localStorage.removeItem("assembler-admin-cfg")}catch(x){}S.remote=sampleManifest();S.draft=clone(S.remote);S.pending={};S.deletePaths={};render();toast("Disconnected");return}
  if(!E)return;
  if(el.id==="eCancel"){closeEditor();return}
@@ -762,6 +846,8 @@ document.addEventListener("click",function(e){
 document.addEventListener("change",function(e){
  var t=e.target;
  if(t.dataset&&t.dataset.vis){var it=itemById(S.draft,t.dataset.vis);it.visible=t.checked;render();var n=document.querySelector('[data-vis="'+t.dataset.vis+'"]');if(n)n.focus();return}
+ if(t.id==="clShow"){C.show=t.checked;renderClasses();var sb=$("clShow");if(sb)sb.focus();return}
+ if(t.id==="clFile"){if(t.files&&t.files[0])loadClassCopy(t.files[0]);t.value="";return}
  if(t.id==="mShow"){S.draft.message.show=t.checked;renderMessage();refreshBadge();var m=$("mShow");if(m)m.focus();return}
  if(t.dataset&&t.dataset.fp!==undefined){var f=E.item.files[+t.dataset.fp];f.preset=t.value;if(t.value!=="custom"){f.mac=PRESETS[t.value].mac;f.win=PRESETS[t.value].win}$("fileList").innerHTML=fileListHtml();return}
  if(t.dataset&&t.dataset.fm!==undefined){E.item.files[+t.dataset.fm].mode=t.value;return}
@@ -775,6 +861,7 @@ document.addEventListener("input",function(e){
   var b=document.querySelector("#p-message .banner");if(b){b.querySelector("h2").textContent=S.draft.message.title;b.querySelector("p").textContent=S.draft.message.body}
   refreshBadge();return}
  if(t.dataset&&t.dataset.lic!==undefined){licFromForm();return}
+ if(t.dataset&&t.dataset.cl){var cl=classById(t.dataset.id);if(cl){cl[t.dataset.cl]=t.value;saveClasses()}return}
  if(t.dataset&&t.dataset.fcm!==undefined){E.item.files[+t.dataset.fcm].mac=t.value;return}
  if(t.dataset&&t.dataset.fcw!==undefined){E.item.files[+t.dataset.fcw].win=t.value}
 });
