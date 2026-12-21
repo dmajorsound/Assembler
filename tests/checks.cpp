@@ -302,6 +302,39 @@ int main(int argc, char** argv) {
         expect(ada::Catalog::machoChip(armThin, sizeof(armThin)) == 1 && ada::Catalog::machoChip(intelThin, sizeof(intelThin)) == 0
                && ada::Catalog::machoChip(universal, sizeof(universal)) == 1 && ada::Catalog::machoChip(intelFat, sizeof(intelFat)) == 0
                && ada::Catalog::machoChip("#!/bin/sh", 9) == -1, "Mac REAPER: Apple chip, Intel only, universal, not a program");
+        // SWS from the ReaTeam Extensions list (2026-12-21, Bernd's decision): the extension file, not its Python helper
+        const char* rt = R"xml(<index version="1" name="ReaTeam Extensions"><category name="Extensions">
+<reapack name="reaper-oss_SWS.ext" type="extension"><version name="2.14.0.7" time="2025-09-07T20:58:38Z">
+<source platform="darwin-arm64" file="reaper_sws-arm64.dylib">https://github.com/reaper-oss/sws/releases/download/v2.14.0.7/reaper_sws-arm64.dylib</source>
+<source platform="win64" type="script" file="../API/sws.py">https://github.com/reaper-oss/sws/releases/download/v2.14.0.7/sws_python64.py</source>
+<source platform="win64" file="reaper_sws-x64.dll">https://github.com/reaper-oss/sws/releases/download/v2.14.0.7/reaper_sws-x64.dll</source>
+<source type="data" file="Grooves/x.rgt">https://github.com/reaper-oss/sws/raw/v2.14.0.7/FingersExtras/Grooves/x.rgt</source>
+</version></reapack></category></index>)xml";
+        expect(ada::Catalog::readReaPackIndex(rt, "reaper-oss_SWS.ext", "win64", v, l, t) && v == "2.14.0.7" && l.endsWith("/reaper_sws-x64.dll"),
+               "SWS: Windows gets the x64 extension file from the ReaTeam list");
+        expect(ada::Catalog::readReaPackIndex(rt, "reaper-oss_SWS.ext", "darwin-arm64", v, l, t) && l.endsWith("/reaper_sws-arm64.dylib"),
+               "SWS: Apple chip gets the arm64 file");
+        bool swsFile = false;
+        for (auto& d : builtIn.items) swsFile = swsFile || (d.id == "sws" && d.installType == "dylib" && !d.admin);
+        expect(swsFile, "SWS: installed as a plain extension file, no password");
+        {   // Bernd's published list still says "dmg" for SWS: copied as a file all the same
+            ada::Manifest old;
+            const bool okOld = ada::Catalog::parse(R"json({ "schema": 1, "revision": 3, "items": [ { "id": "sws", "name": "SWS Extension",
+                "group": "REAPER", "kind": "extension", "source": { "type": "sws" },
+                "install": { "macType": "dmg", "winType": "exe", "winArgs": "/S", "admin": true, "detectMac": "extension reaper_sws" } } ] })json", old);
+            expect(okOld && old.items.size() == 1 && old.items[0].installType == "dylib" && !old.items[0].admin, "SWS: an old list's \"dmg\" becomes a file copy");
+        }
+        // a real list, downloaded by hand: ADA_INDEX_FILE=<index.xml> ADA_INDEX_PACKAGE=<name> ada_checks
+        const juce::String ixf = juce::SystemStats::getEnvironmentVariable("ADA_INDEX_FILE", {});
+        if (ixf.isNotEmpty()) {
+            const juce::String pkgName = juce::SystemStats::getEnvironmentVariable("ADA_INDEX_PACKAGE", "ReaPack.ext");
+            const juce::String text = juce::File(ixf).loadFileAsString();
+            for (auto pf : { "darwin-arm64", "darwin64", "win64" }) {
+                const bool ok = ada::Catalog::readReaPackIndex(text, pkgName, pf, v, l, t);
+                std::printf("      (%s %s: %s %s %s)\n", pkgName.toRawUTF8(), pf, v.toRawUTF8(), l.toRawUTF8(), t.toRawUTF8());
+                expect(ok, "a real package list: a version for this system");
+            }
+        }
         bool fixed = false;
         for (auto& d : builtIn.items) fixed = fixed || (d.id == "reapack" && d.source == "reapack" && d.installType == "dylib");
         expect(fixed, "ReaPack: in the built-in list as an extension (dylib)");

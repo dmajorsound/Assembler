@@ -38,6 +38,7 @@ int main(int argc, char** argv) {
     auto& it = s.manifest.items;
     it.push_back(mk("reaper", "REAPER", "The DAW for class", "REAPER", "app", "reaper", "url"));
     it.push_back(mk("sws", "SWS Extension", "Extra actions for REAPER", "REAPER", "extension", "sws", "url"));
+    it.back().installType = "dylib";   // (2026-12-21: SWS is copied as a plain file now, like ReaPack)
     // (2026-12-21, ReaPack wish: the fixed ReaPack item, no icon of its own -> the box glyph)
     it.push_back(mk("reapack", "ReaPack", "Package manager \xc2\xb7 scripts, JSFX, themes", "REAPER", "extension", "", "url"));
     it.back().iconPath.clear(); it.back().installType = "dylib";
@@ -62,7 +63,7 @@ int main(int argc, char** argv) {
     }
     s.manifest.message = { true, "New from Bernd:", "2 updates are ready", "", "12" };
     remote(s, "ahh", "v1.3.5", 0); remote(s, "alfred", "v1.4.0", 96); remote(s, "binocular", "v1.2.0", 18); remote(s, "olaaf", "v0.9.1", 0);
-    remote(s, "reaper", "", 25); remote(s, "sws", "", 12); remote(s, "reapack", "1.2.6", 2); remote(s, "soundly", "", 120); remote(s, "placeit", "", 40); remote(s, "shapeit", "", 40);
+    remote(s, "reaper", "", 25); remote(s, "sws", "2.14.0.7", 4); remote(s, "reapack", "1.2.6", 2); remote(s, "soundly", "", 120); remote(s, "placeit", "", 40); remote(s, "shapeit", "", 40);
     remote(s, "kilohearts", "", 60); remote(s, "tdrnova", "", 15);
     { Remote r; r.state = 1; r.version = "r3"; r.size = 2000000; s.remote["reaperconfig"] = r; }
     { Remote r; r.state = 1; r.version = "r12"; r.size = 1000000; s.remote["reaperkeys"] = r; }

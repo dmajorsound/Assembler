@@ -190,6 +190,17 @@ bool Catalog::parse(const juce::String& json, Manifest& m) {
                 if (!plain(d.repo, 100, "/._-") || d.repo.indexOfChar('/') <= 0 || d.repo.contains("..")) continue;
                 if (!knownType(d.installType)) continue;
             } else if (d.source == "reaper" || d.source == "sws" || d.source == "reapack") {
+                // (2026-12-21, Bernd's decision) SWS is copied as a plain extension file now, whatever the published
+                // list still says (Bernd's list on dmajorsound.com has "dmg" / "exe" from before)
+                if (d.source == "sws") {
+#if JUCE_WINDOWS
+                    d.installType = "dll";
+#else
+                    d.installType = "dylib";
+#endif
+                    d.admin = false;
+                    d.winArgs.clear();
+                }
                 if (!knownType(d.installType)) continue;       // (the page that tells the newest version is Assembler's own business)
             } else if (d.source == "files") {
                 d.rev = (int)t["rev"];
@@ -480,41 +491,6 @@ static Remote fetchReaper(const ItemDef& it, const Cancelled& cancelled) {
     return r;
 }
 
-// SWS: the newest stable version and its installer, read from sws-extension.org
-static Remote fetchSws(const ItemDef& it, const Cancelled& cancelled) {
-    Remote r;
-    juce::String body; int status = 0;
-    if (!httpGet("https://www.sws-extension.org/", body, status, 8000, cancelled, 1000000)) {
-        r.state = 2; r.error = status == 0 ? "no connection" : "sws-extension.org answered " + juce::String(status);
-        return r;
-    }
-#if JUCE_WINDOWS
-    const juce::String link = linkEndingWith(body, "-Windows-x64.exe");
-#elif JUCE_MAC
-    // (2026-12-21: by the REAPER that will load it, not only by the chip - see reaperRunsOnArm)
-    const bool arm = reaperRunsOnArm();
-    const juce::String link = arm ? linkEndingWith(body, "-Darwin-arm64.dmg") : linkEndingWith(body, "-Darwin-x86_64.dmg");
-#elif defined(__aarch64__) || defined(__arm64__)
-    const juce::String link = linkEndingWith(body, "-Darwin-arm64.dmg");
-#else
-    const juce::String link = linkEndingWith(body, "-Darwin-x86_64.dmg");
-#endif
-    // ".../sws-2.14.0.7-Darwin-arm64.dmg" -> 2.14.0.7
-    const juce::String v = link.fromLastOccurrenceOf("/sws-", false, false).initialSectionContainingOnly("0123456789.");
-    if (link.isEmpty() || !plainTag(v) || v.isEmpty()) { r.state = 2; r.error = "no version"; return r; }
-    r.version = v;
-    r.asset = link;
-    r.page = "https://www.sws-extension.org/";
-    r.state = 1;
-#if JUCE_MAC
-    r.stamp = juce::String("platform ") + (arm ? "darwin-arm64" : "darwin64");
-#endif
-    // (2026-12-13, PR #1: SWS installed without Assembler showed a grey "Installed"; Bernd wants every up-to-date item green)
-    // when the newest version went online: an SWS that someone installed after that is up to date
-    if (auto p = probe(link, 8000, cancelled); p.ok) { r.fileDate = p.modified; if (p.size > 0) r.size = p.size; }
-    juce::ignoreUnused(it);
-    return r;
-}
 
 // One package in a ReaPack package list (index.xml): its newest version without "beta"/"rc" (digits and dots only), that
 // version's file for the given system ("darwin-arm64", "darwin64", "win64") and when it went online.
@@ -593,6 +569,20 @@ static Remote fetchReaPack(const Cancelled& cancelled) {
                                  "ReaPack.ext", "https://reapack.com/", cancelled);
 }
 
+// Why (2026-12-21, Bernd's decision on the ReaPack card: "SWS bleibt, direkt als Datei"): SWS used to come from
+// sws-extension.org as a disk image (Mac: mounted, the extension copied out) or a setup program (Windows). The same SWS
+// release is in the ReaTeam Extensions list that ReaPack itself uses, with the extension as one plain file per system.
+// Assembler now copies that file into UserPlugins, like ReaPack: no disk image (the Mac's "can't be opened" trouble of
+// 2026-12-14 can't happen), no setup program, no password. Rejected: keeping the disk image/setup (more steps that can
+// fail) and leaving SWS to ReaPack (students would have to install it themselves, Assembler couldn't show its state).
+// Left out on purpose: SWS's Python helper (sws.py, only for Python ReaScripts) and the groove templates of its
+// Fingers tools - both optional extras the course doesn't use.
+static Remote fetchSws(const Cancelled& cancelled) {
+    Remote r = fetchFromReaPackIndex({ "https://raw.githubusercontent.com/ReaTeam/Extensions/master/index.xml" },
+                                     "reaper-oss_SWS.ext", "https://www.sws-extension.org/", cancelled);
+    return r;
+}
+
 Remote Catalog::fetch(const ItemDef& it, const std::map<juce::String, KnownTool>& known) {
     Remote r;
     const auto cancelled = [this] { return threadShouldExit(); };
@@ -612,7 +602,7 @@ Remote Catalog::fetch(const ItemDef& it, const std::map<juce::String, KnownTool>
         return r;
     }
     if (it.source == "reaper") return fetchReaper(it, cancelled);
-    if (it.source == "sws") return fetchSws(it, cancelled);
+    if (it.source == "sws") return fetchSws(cancelled);
     if (it.source == "reapack") return fetchReaPack(cancelled);
     if (it.source == "url") {
         r.asset = it.link;

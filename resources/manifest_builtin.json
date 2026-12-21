@@ -67,9 +67,9 @@
         "type": "sws"
       },
       "install": {
-        "macType": "dmg",
-        "winType": "exe",
-        "winArgs": "/S",
+        "macType": "dylib",
+        "winType": "dll",
+        "winArgs": "",
         "admin": false,
         "detectMac": "extension reaper_sws",
         "detectWin": "extension reaper_sws"
