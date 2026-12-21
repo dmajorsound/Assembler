@@ -59,7 +59,7 @@ int main(int argc, char** argv) {
     // 1. manifests
     ada::Manifest builtIn;
     expect(ada::Catalog::parse(juce::String::fromUTF8(AdaData::manifest_builtin_json, AdaData::manifest_builtin_jsonSize), builtIn)
-           && builtIn.items.size() == 11, "built-in manifest: 11 items");
+           && builtIn.items.size() == 12, "built-in manifest: 12 items (ReaPack since 2026-12-21)");
     std::map<juce::String, ada::KnownTool> known;
     {   // Collector's versions.json: the repository comes from the release page
         std::map<juce::String, ada::Catalog::Newest> nv;
@@ -261,6 +261,104 @@ int main(int argc, char** argv) {
             std::printf("      (page vault: %s, %s, %s)\n", pv.role.toRawUTF8(), pv.soundly.toRawUTF8(), pv.reaper.replace("\n", " | ").toRawUTF8());
             expect(ok, "vault: the admin page's own vault opens");
         }
+    }
+
+    // 7. ReaPack's package list (index.xml): newest stable version and the right file for each computer
+    // (2026-12-21, ReaPack wish; the sample is shaped like reapack.com/index.xml and the ReaTeam Extensions list)
+    {
+        const char* xml = R"xml(<?xml version="1.0" encoding="utf-8"?>
+<index version="1" name="ReaPack">
+  <category name="Extensions">
+    <reapack name="ReaPack.ext" type="extension">
+      <version name="1.2.5" time="2025-01-01T00:00:00Z">
+        <source platform="darwin-arm64" file="reaper_reapack-arm64.dylib">https://github.com/cfillion/reapack/releases/download/v1.2.5/reaper_reapack-arm64.dylib</source>
+      </version>
+      <version name="1.2.6" time="2025-09-08T13:12:30Z">
+        <source platform="darwin64" file="reaper_reapack-x86_64.dylib">https://github.com/cfillion/reapack/releases/download/v1.2.6/reaper_reapack-x86_64.dylib</source>
+        <source platform="darwin-arm64" file="reaper_reapack-arm64.dylib">https://github.com/cfillion/reapack/releases/download/v1.2.6/reaper_reapack-arm64.dylib</source>
+        <source platform="win64" file="reaper_reapack-x64.dll">https://github.com/cfillion/reapack/releases/download/v1.2.6/reaper_reapack-x64.dll</source>
+        <source platform="win64" type="script" file="../API/x.py">https://example.com/x.py</source>
+      </version>
+      <version name="1.3rc1" time="2026-01-01T00:00:00Z">
+        <source platform="win64" file="reaper_reapack-x64.dll">https://example.com/beta.dll</source>
+      </version>
+    </reapack>
+  </category>
+</index>)xml";
+        juce::String v, l, t;
+        expect(ada::Catalog::readReaPackIndex(xml, "ReaPack.ext", "win64", v, l, t) && v == "1.2.6"
+               && l.endsWith("/v1.2.6/reaper_reapack-x64.dll") && t == "2025-09-08T13:12:30Z", "ReaPack: Windows gets 1.2.6 x64, not the rc");
+        expect(ada::Catalog::readReaPackIndex(xml, "ReaPack.ext", "darwin-arm64", v, l, t) && v == "1.2.6" && l.endsWith("arm64.dylib"),
+               "ReaPack: Apple chip gets the arm64 file");
+        expect(ada::Catalog::readReaPackIndex(xml, "ReaPack.ext", "darwin64", v, l, t) && l.endsWith("x86_64.dylib"), "ReaPack: Intel Mac gets x86_64");
+        expect(!ada::Catalog::readReaPackIndex(xml, "Other.ext", "win64", v, l, t), "ReaPack: a package that isn't in the list");
+        // (2026-12-21, Bernd's decision: the admin can hold it at one version)
+        expect(ada::Catalog::readReaPackIndex(xml, "ReaPack.ext", "darwin-arm64", v, l, t, "1.2.5") && v == "1.2.5" && l.contains("/v1.2.5/"),
+               "ReaPack: held at 1.2.5 gets exactly 1.2.5");
+        expect(!ada::Catalog::readReaPackIndex(xml, "ReaPack.ext", "win64", v, l, t, "1.2.5"), "ReaPack: a held version without a file for this computer");
+        expect(!ada::Catalog::readReaPackIndex(xml, "ReaPack.ext", "win64", v, l, t, "1.3rc1"), "ReaPack: a beta can't be held either");
+        expect(!ada::Catalog::readReaPackIndex("<html>not a list</html>", "ReaPack.ext", "win64", v, l, t), "ReaPack: a web page instead of the list");
+        // which REAPER is on a Mac: the file to pick depends on it (Intel-only REAPER on an Apple chip -> the Intel file)
+        const uint8_t armThin[] = { 0xcf, 0xfa, 0xed, 0xfe, 0x0c, 0x00, 0x00, 0x01 };
+        const uint8_t intelThin[] = { 0xcf, 0xfa, 0xed, 0xfe, 0x07, 0x00, 0x00, 0x01 };
+        const uint8_t universal[] = { 0xca, 0xfe, 0xba, 0xbe, 0, 0, 0, 2,  1, 0, 0, 7, 0, 0, 0, 3, 0, 0, 0x40, 0, 0, 0, 0, 0, 0, 0, 0, 14,
+                                      1, 0, 0, 12, 0, 0, 0, 0, 0, 0, 0x80, 0, 0, 0, 0, 0, 0, 0, 0, 14 };
+        const uint8_t intelFat[] = { 0xca, 0xfe, 0xba, 0xbe, 0, 0, 0, 1,  1, 0, 0, 7, 0, 0, 0, 3, 0, 0, 0x40, 0, 0, 0, 0, 0, 0, 0, 0, 14 };
+        expect(ada::Catalog::machoChip(armThin, sizeof(armThin)) == 1 && ada::Catalog::machoChip(intelThin, sizeof(intelThin)) == 0
+               && ada::Catalog::machoChip(universal, sizeof(universal)) == 1 && ada::Catalog::machoChip(intelFat, sizeof(intelFat)) == 0
+               && ada::Catalog::machoChip("#!/bin/sh", 9) == -1, "Mac REAPER: Apple chip, Intel only, universal, not a program");
+        // SWS from the ReaTeam Extensions list (2026-12-21, Bernd's decision): the extension file, not its Python helper
+        const char* rt = R"xml(<index version="1" name="ReaTeam Extensions"><category name="Extensions">
+<reapack name="reaper-oss_SWS.ext" type="extension"><version name="2.14.0.7" time="2025-09-07T20:58:38Z">
+<source platform="darwin-arm64" file="reaper_sws-arm64.dylib">https://github.com/reaper-oss/sws/releases/download/v2.14.0.7/reaper_sws-arm64.dylib</source>
+<source platform="win64" type="script" file="../API/sws.py">https://github.com/reaper-oss/sws/releases/download/v2.14.0.7/sws_python64.py</source>
+<source platform="win64" file="reaper_sws-x64.dll">https://github.com/reaper-oss/sws/releases/download/v2.14.0.7/reaper_sws-x64.dll</source>
+<source type="data" file="Grooves/x.rgt">https://github.com/reaper-oss/sws/raw/v2.14.0.7/FingersExtras/Grooves/x.rgt</source>
+</version></reapack></category></index>)xml";
+        expect(ada::Catalog::readReaPackIndex(rt, "reaper-oss_SWS.ext", "win64", v, l, t) && v == "2.14.0.7" && l.endsWith("/reaper_sws-x64.dll"),
+               "SWS: Windows gets the x64 extension file from the ReaTeam list");
+        expect(ada::Catalog::readReaPackIndex(rt, "reaper-oss_SWS.ext", "darwin-arm64", v, l, t) && l.endsWith("/reaper_sws-arm64.dylib"),
+               "SWS: Apple chip gets the arm64 file");
+        bool swsFile = false;
+        for (auto& d : builtIn.items) swsFile = swsFile || (d.id == "sws" && d.installType == "dylib" && !d.admin);
+        expect(swsFile, "SWS: installed as a plain extension file, no password");
+        {   // Bernd's published list still says "dmg" for SWS: copied as a file all the same
+            ada::Manifest old;
+            const bool okOld = ada::Catalog::parse(R"json({ "schema": 1, "revision": 3, "items": [ { "id": "sws", "name": "SWS Extension",
+                "group": "REAPER", "kind": "extension", "source": { "type": "sws" },
+                "install": { "macType": "dmg", "winType": "exe", "winArgs": "/S", "admin": true, "detectMac": "extension reaper_sws" } } ] })json", old);
+            expect(okOld && old.items.size() == 1 && old.items[0].installType == "dylib" && !old.items[0].admin, "SWS: an old list's \"dmg\" becomes a file copy");
+            ada::Manifest pinned;
+            ada::Catalog::parse(R"json({ "schema": 1, "revision": 5, "items": [ { "id": "sws", "name": "SWS Extension", "source": { "type": "sws", "version": "2.14.0.7" } },
+                { "id": "reapack", "name": "ReaPack", "source": { "type": "reapack", "version": "1.2;rm" } } ] })json", pinned);
+            expect(pinned.items.size() == 2 && pinned.items[0].version == "2.14.0.7" && pinned.items[1].version.isEmpty(),
+                   "SWS / ReaPack: the version Bernd holds them at is read, a bad one is ignored (newest stable)");
+        }
+        {   // a ReaPack entry as a plain link to the web page (like the admin page's old sample): Assembler's own way wins,
+            // Bernd's texts and "hidden" stay
+            ada::Manifest lk;
+            const bool okLk = ada::Catalog::parse(R"json({ "schema": 1, "revision": 4, "items": [ { "id": "reapack", "name": "ReaPack (course)",
+                "what": "For the scripts we use", "group": "REAPER", "kind": "app", "visible": false,
+                "source": { "type": "url", "detect": "manual", "version": "1.2.5", "mac": "https://reapack.com/", "win": "https://reapack.com/" },
+                "install": { "macType": "dmg", "winType": "exe" } } ] })json", lk);
+            expect(okLk && lk.items.size() == 1 && lk.items[0].source == "reapack" && lk.items[0].installType == "dylib"
+                   && lk.items[0].link.isEmpty() && lk.items[0].name == "ReaPack (course)" && !lk.items[0].visible
+                   && lk.items[0].detectId == "extension reaper_reapack", "ReaPack: a link entry installs the right file; Bernd's text and hiding stay");
+        }
+        // a real list, downloaded by hand: ADA_INDEX_FILE=<index.xml> ADA_INDEX_PACKAGE=<name> ada_checks
+        const juce::String ixf = juce::SystemStats::getEnvironmentVariable("ADA_INDEX_FILE", {});
+        if (ixf.isNotEmpty()) {
+            const juce::String pkgName = juce::SystemStats::getEnvironmentVariable("ADA_INDEX_PACKAGE", "ReaPack.ext");
+            const juce::String text = juce::File(ixf).loadFileAsString();
+            for (auto pf : { "darwin-arm64", "darwin64", "win64" }) {
+                const bool ok = ada::Catalog::readReaPackIndex(text, pkgName, pf, v, l, t);
+                std::printf("      (%s %s: %s %s %s)\n", pkgName.toRawUTF8(), pf, v.toRawUTF8(), l.toRawUTF8(), t.toRawUTF8());
+                expect(ok, "a real package list: a version for this system");
+            }
+        }
+        bool fixed = false;
+        for (auto& d : builtIn.items) fixed = fixed || (d.id == "reapack" && d.source == "reapack" && d.installType == "dylib");
+        expect(fixed, "ReaPack: in the built-in list as an extension (dylib)");
     }
 
     std::printf("%s\n", failures == 0 ? "all checks passed" : "SOME CHECKS FAILED");

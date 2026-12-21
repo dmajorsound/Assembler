@@ -38,9 +38,13 @@ int main(int argc, char** argv) {
     auto& it = s.manifest.items;
     it.push_back(mk("reaper", "REAPER", "The DAW for class", "REAPER", "app", "reaper", "url"));
     it.push_back(mk("sws", "SWS Extension", "Extra actions for REAPER", "REAPER", "extension", "sws", "url"));
+    it.back().installType = "dylib";   // (2026-12-21: SWS is copied as a plain file now, like ReaPack)
+    // (2026-12-21, ReaPack wish: the fixed ReaPack item, no icon of its own -> the box glyph)
+    it.push_back(mk("reapack", "ReaPack", "Package manager \xc2\xb7 scripts, JSFX, themes", "REAPER", "extension", "", "url"));
+    it.back().iconPath.clear(); it.back().installType = "dylib";
     it.push_back(mk("reaperconfig", "REAPER config", "Course settings", "REAPER", "config", "reaperblue", "files"));
     it.push_back(mk("reaperkeys", "REAPER shortcuts", "Film Sound keys and menus", "REAPER", "config", "reaperblue", "files"));
-    { FileDef fd; fd.name = "Shortcuts.ReaperKeyMap"; fd.mode = "merge"; fd.target = "{REAPER}/KeyMaps"; it[3].files.push_back(fd); }
+    { FileDef fd; fd.name = "Shortcuts.ReaperKeyMap"; fd.mode = "merge"; fd.target = "{REAPER}/KeyMaps"; it[4].files.push_back(fd); }
     // (2026-12-21, Bernd's wish) sections as in the manifest: Kilohearts, dmajorsound, Soundly tools, other plug-ins
     it.push_back(mk("kilohearts", "Kilohearts", "Free plug-ins \xc2\xb7 you install them yourself", "Kilohearts", "app", "kilohearts", "url"));
     it.push_back(mk("ahh", "Ahh!", "Room simulation, 5.1, Atmos", "dmajorsound", "plugin", "ahh", "github"));
@@ -59,14 +63,14 @@ int main(int argc, char** argv) {
     }
     s.manifest.message = { true, "New from Bernd:", "2 updates are ready", "", "12" };
     remote(s, "ahh", "v1.3.5", 0); remote(s, "alfred", "v1.4.0", 96); remote(s, "binocular", "v1.2.0", 18); remote(s, "olaaf", "v0.9.1", 0);
-    remote(s, "reaper", "", 25); remote(s, "sws", "", 12); remote(s, "soundly", "", 120); remote(s, "placeit", "", 40); remote(s, "shapeit", "", 40);
+    remote(s, "reaper", "", 25); remote(s, "sws", "2.14.0.7", 4); remote(s, "reapack", "1.2.6", 2); remote(s, "soundly", "", 120); remote(s, "placeit", "", 40); remote(s, "shapeit", "", 40);
     remote(s, "kilohearts", "", 60); remote(s, "tdrnova", "", 15);
     { Remote r; r.state = 1; r.version = "r3"; r.size = 2000000; s.remote["reaperconfig"] = r; }
     { Remote r; r.state = 1; r.version = "r12"; r.size = 1000000; s.remote["reaperkeys"] = r; }
     s.loading = false; s.fromNetwork = true;
-    s.manifest.items[0].version = "7.40"; s.manifest.items[1].version = "2.14"; s.manifest.items[4].version = "2026.3";
-    s.manifest.items[5].version = "1.0"; s.manifest.items[6].version = "1.0"; s.manifest.items[7].version = "2.1"; s.manifest.items[8].version = "2.2.3";
-    s.manifest.items[2].rev = 3; s.manifest.items[3].rev = 12;
+    s.manifest.items[0].version = "7.40"; s.manifest.items[1].version = "2.14"; s.manifest.items[5].version = "2026.3";
+    s.manifest.items[6].version = "1.0"; s.manifest.items[7].version = "1.0"; s.manifest.items[8].version = "2.1"; s.manifest.items[9].version = "2.2.3";
+    s.manifest.items[3].rev = 3; s.manifest.items[4].rev = 12;
 
     std::map<juce::String, InstalledInfo> inst;
     for (auto& d : it) inst[d.id] = { false, {}, {}, {} };
@@ -110,6 +114,9 @@ int main(int argc, char** argv) {
             shot(c, dir.getChildFile(juce::String("uptodate") + (dark ? "_dark" : "_light") + ".png"), 1.0f);
         }
         run("search", 1160, 732, M::picking, M::selScope, {}, {}, false, "eq", {}, dark);
+        // (2026-12-21, ReaPack wish: the new ReaPack card ticked, and found by the search)
+        run("pick_reapack", 1160, 732, M::picking, M::selScope, {}, {}, false, {}, { "reaper", "sws", "reapack" }, dark);
+        run("search_reapack", 1160, 732, M::picking, M::selScope, {}, {}, false, "scripts", {}, dark);
         // (2026-12-21) Kilohearts ticked: the side panel says the student installs the plug-ins in the Kilohearts Installer
         {
             Look::get().setMode(dark ? Look::dark : Look::light);

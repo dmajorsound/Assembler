@@ -121,7 +121,7 @@ juce::File kiloheartsInstaller() {
 // extra words the search knows (besides name, what and category)
 juce::String tagsFor(const ItemDef& it) {
     static const std::map<juce::String, juce::String> t = {
-        { "reaper", "daw host recording editing" }, { "sws", "extension actions scripts" }, { "reaperconfig", "settings preferences setup" },
+        { "reaper", "daw host recording editing" }, { "sws", "extension actions scripts" }, { "reapack", "extension package manager scripts jsfx themes" }, { "reaperconfig", "settings preferences setup" },
         { "reaperkeys", "keyboard shortcuts keys menus toolbars" }, { "soundly", "sound effects sfx library browser" },
         { "tdrnova", "eq equalizer dynamic tokyo dawn labs" }, { "ahh", "reverb room simulation surround atmos 5.1 dmajorsound" },
         { "alfred", "denoiser noise reduction cleanup dmajorsound" }, { "binocular", "correlation phase meter loudness goniometer dmajorsound" },
@@ -534,6 +534,11 @@ MainComponent::RowState MainComponent::rowState(const ItemDef& it) const {
         else if (!in->record.exists && installedAfterOnline) return upToDate();
         else if (!in->record.exists || r == nullptr || r->state != 1) return installedHere();
     } else if (r != nullptr && r->state == 1 && r->version.isNotEmpty() && in->version.isNotEmpty() && newer(r->version, in->version)) update = true;
+    // Why (2026-12-21, ReaPack wish): REAPER extensions remember which file they got ("platform darwin64"). When the Mac's
+    // REAPER changed (Intel-only -> universal), the other file is needed: "Update". Only records with such a note count,
+    // so SWS installed by older Assembler versions never shows a false "Update".
+    else if (r != nullptr && r->state == 1 && r->stamp.startsWith("platform ") && in->record.stamp.startsWith("platform ")
+             && r->stamp != in->record.stamp) update = true;
     else if (it.source == "url" && it.version.isNotEmpty() && in->version.isNotEmpty() && newer(it.version, in->version)) update = true;
     else if (in->version.isEmpty()) { if (installedAfterOnline) return upToDate(); return installedHere(); }
 

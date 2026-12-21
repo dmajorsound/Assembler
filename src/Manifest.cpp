@@ -35,6 +35,57 @@ static bool appleSilicon() {
 #endif
 }
 
+// A Mac program file's header: 1 = it runs on the Apple chip (arm64 alone or universal), 0 = Intel only (x86_64),
+// -1 = can't tell. Universal files list one entry per chip (20 bytes, or 32 in the 64-bit form), big-endian.
+int Catalog::machoChip(const void* data, size_t n) {
+    const auto* b = static_cast<const uint8_t*>(data);
+    const auto be = [&](size_t o) { return o + 4 <= n ? (uint32_t(b[o]) << 24 | uint32_t(b[o + 1]) << 16 | uint32_t(b[o + 2]) << 8 | b[o + 3]) : 0u; };
+    const auto le = [&](size_t o) { return o + 4 <= n ? (uint32_t(b[o + 3]) << 24 | uint32_t(b[o + 2]) << 16 | uint32_t(b[o + 1]) << 8 | b[o]) : 0u; };
+    constexpr uint32_t arm64 = 0x0100000c, x86_64 = 0x01000007;
+    if (n < 8) return -1;
+    const uint32_t magic = be(0);
+    if (magic == 0xcafebabe || magic == 0xcafebabf) {
+        const size_t entry = magic == 0xcafebabe ? 20 : 32;
+        const uint32_t count = juce::jmin(be(4), 8u);
+        bool hasArm = false, hasIntel = false;
+        for (uint32_t i = 0; i < count; i++) { const uint32_t c = be(8 + i * entry); hasArm |= c == arm64; hasIntel |= c == x86_64; }
+        return hasArm ? 1 : hasIntel ? 0 : -1;
+    }
+    if (magic == 0xcffaedfe) {   // one chip only (64-bit, stored little-endian)
+        const uint32_t c = le(4);
+        return c == arm64 ? 1 : c == x86_64 ? 0 : -1;
+    }
+    return -1;
+}
+
+// Why (2026-12-21, ReaPack wish; Bernd: "wichtig ist, dass die richtige Version ARM/Intel installiert wird"): a REAPER
+// extension must match the REAPER that loads it, not only the chip. On a Mac with an Apple chip, a REAPER that is
+// Intel-only (an old download, or REAPER64.app) runs through Rosetta and can only load the Intel (x86_64) file.
+// Assembler looks into REAPER's program file (Mach-O header): Intel-only -> x86_64, universal or Apple chip -> arm64.
+// No REAPER yet: arm64, because Assembler installs the universal REAPER. (Not handled: a universal REAPER that the
+// student set to "Open using Rosetta" in the Finder - that setting can't be read reliably.)
+// true when this Mac's REAPER runs on the Apple chip (false on Intel Macs and with an Intel-only REAPER)
+[[maybe_unused]] static bool reaperRunsOnArm() {
+    if (!appleSilicon()) return false;
+#if JUCE_MAC
+    const juce::File home = juce::File::getSpecialLocation(juce::File::userHomeDirectory);
+    for (auto base : { juce::File("/Applications"), home.getChildFile("Applications") })
+        for (auto name : { "REAPER.app", "REAPER64.app" }) {
+            const juce::File macos = base.getChildFile(name).getChildFile("Contents/MacOS");
+            if (!macos.isDirectory()) continue;
+            for (auto& exe : macos.findChildFiles(juce::File::findFiles, false, "REAPER*")) {
+                juce::FileInputStream in(exe);
+                if (!in.openedOk()) continue;
+                juce::MemoryBlock head;
+                in.readIntoMemoryBlock(head, 8 + 32 * 8);
+                const int chip = Catalog::machoChip(head.getData(), head.getSize());
+                if (chip >= 0) return chip == 1;
+            }
+        }
+#endif
+    return true;
+}
+
 static juce::String str(const juce::var& v, const char* key) { return v[key].toString().trim(); }
 static bool flag(const juce::var& v, const char* key, bool def) { return v.hasProperty(key) ? (bool)v[key] : def; }
 
@@ -96,6 +147,14 @@ bool Catalog::parse(const juce::String& json, Manifest& m) {
 #endif
             const juce::var src = t["source"];
             d.source = str(src, "type");
+            // Why (2026-12-21, Bernd: "Schülerinnen sollen so wenig wie möglich konfigurieren, alles an seinem richtigen
+            // Platz, ich will als Admin volle Kontrolle"): for SWS and ReaPack, Bernd's entry decides what students see
+            // (shown or hidden, name, text, section, Mac/Windows); how and where they are installed is Assembler's own,
+            // so a link or "dmg" in the list can't put a web page or the old disk image in the place of the right file.
+            if (d.id == "sws" || d.id == "reapack") {
+                d.source = d.id;
+                d.kind = "extension";
+            }
             const juce::var ins = t["install"];
 #if JUCE_WINDOWS
             d.installType = str(ins, "winType");
@@ -138,7 +197,23 @@ bool Catalog::parse(const juce::String& json, Manifest& m) {
                 }
                 if (!plain(d.repo, 100, "/._-") || d.repo.indexOfChar('/') <= 0 || d.repo.contains("..")) continue;
                 if (!knownType(d.installType)) continue;
-            } else if (d.source == "reaper" || d.source == "sws") {
+            } else if (d.source == "reaper" || d.source == "sws" || d.source == "reapack") {
+                // (2026-12-21, Bernd's decision) SWS (like ReaPack) is copied as a plain extension file, whatever the
+                // published list says (Bernd's list on dmajorsound.com has "dmg" / "exe" for SWS from before)
+                if (d.source == "sws" || d.source == "reapack") {
+                    d.detectId = d.source == "sws" ? "extension reaper_sws" : "extension reaper_reapack";
+#if JUCE_WINDOWS
+                    d.installType = "dll";
+#else
+                    d.installType = "dylib";
+#endif
+                    d.admin = false;
+                    d.winArgs.clear();
+                    // Why (2026-12-21, Bernd's decision on the card "Version festhaltbar"): Bernd can hold SWS or ReaPack at
+                    // one version in his admin (e.g. until he has tried a new SWS himself). Empty = the newest stable one.
+                    const juce::String pin = str(src, "version");
+                    d.version = pin.containsOnly("0123456789.") && plainTag(pin) && pin.containsAnyOf("0123456789") ? pin : juce::String();
+                }
                 if (!knownType(d.installType)) continue;       // (the page that tells the newest version is Assembler's own business)
             } else if (d.source == "files") {
                 d.rev = (int)t["rev"];
@@ -276,12 +351,14 @@ static juce::Image builtInIcon(const ItemDef& d) {
 
 // (2026-12-07, version 0.1.2 beta: "Fixed REAPER and SWS items")
 // REAPER and SWS are always in the list, even when the published list doesn't have them
+// Why ReaPack too (2026-12-21, Bernd's wish): it belongs with REAPER like SWS, and the list students see comes from Bernd's
+// admin on dmajorsound.com - as a fixed item ReaPack shows up without a change there (Bernd can still put it into his list).
 static void addFixedItems(Manifest& m) {
     Manifest b;
     if (!Catalog::parse(juce::String::fromUTF8(AdaData::manifest_builtin_json, AdaData::manifest_builtin_jsonSize), b)) return;
     std::vector<ItemDef> add;
     for (auto& d : b.items) {
-        if (d.id != "reaper" && d.id != "sws") continue;
+        if (d.id != "reaper" && d.id != "sws" && d.id != "reapack") continue;
         bool have = false;
         for (auto& x : m.items) have = have || x.id == d.id;
         if (!have) add.push_back(d);
@@ -427,35 +504,100 @@ static Remote fetchReaper(const ItemDef& it, const Cancelled& cancelled) {
     return r;
 }
 
-// SWS: the newest stable version and its installer, read from sws-extension.org
-static Remote fetchSws(const ItemDef& it, const Cancelled& cancelled) {
+
+// One package in a ReaPack package list (index.xml): its newest version without "beta"/"rc" (digits and dots only), that
+// version's file for the given system ("darwin-arm64", "darwin64", "win64") and when it went online.
+// The extension file only: sources with a type of their own (ReaPack's or SWS's scripts and data) are left out.
+bool Catalog::readReaPackIndex(const juce::String& text, const juce::String& package, const juce::String& platform,
+                               juce::String& version, juce::String& link, juce::String& time, const juce::String& wanted) {
+    version.clear(); link.clear(); time.clear();
+    auto xml = juce::XmlDocument::parse(text);
+    if (xml == nullptr || !xml->hasTagName("index")) return false;
+    const juce::XmlElement* pkg = nullptr;
+    for (auto* cat : xml->getChildWithTagNameIterator("category"))
+        for (auto* p : cat->getChildWithTagNameIterator("reapack"))
+            if (p->getStringAttribute("name") == package) pkg = p;
+    if (pkg == nullptr) return false;
+    for (auto* v : pkg->getChildWithTagNameIterator("version")) {
+        const juce::String name = v->getStringAttribute("name");
+        if (!name.containsOnly("0123456789.") || !plainTag(name)) continue;   // betas and release candidates are left out
+        if (wanted.isNotEmpty() && name != wanted) continue;                  // the version Bernd holds it at
+        if (version.isNotEmpty() && !newer(name, version)) continue;
+        juce::String l;
+        for (auto* src : v->getChildWithTagNameIterator("source")) {
+            const juce::String file = src->getStringAttribute("file");
+            if (src->getStringAttribute("platform") != platform || src->hasAttribute("type")) continue;
+            if (!(file.endsWithIgnoreCase(".dylib") || file.endsWithIgnoreCase(".dll"))) continue;
+            l = src->getAllSubText().trim();
+        }
+        if (!httpsUrl(l)) continue;
+        version = name; link = l; time = v->getStringAttribute("time");
+    }
+    return version.isNotEmpty();
+}
+
+// Why (2026-12-21, Bernd's wish "ReaPack in Assembler integrieren"): ReaPack is REAPER's package manager (scripts, JSFX,
+// themes, extensions). It is one file per system that goes into REAPER's UserPlugins folder, like any REAPER extension.
+// ReaPack publishes its own versions and download links per system in a package list (index.xml, the list ReaPack uses to
+// update itself): Assembler reads that list instead of a web page, so the newest stable version is found without guessing.
+// reapack.com first; the copy in the GitHub repository second (the project moved to codeberg.org in June 2026, so the
+// GitHub copy may stop getting new versions - it is only the fallback).
+// The newest stable version in a ReaPack package list and this system's file of it (first list that answers)
+static Remote fetchFromReaPackIndex(const juce::StringArray& urls, const juce::String& package, const juce::String& page,
+                                    const juce::String& wanted, const Cancelled& cancelled) {
     Remote r;
     juce::String body; int status = 0;
-    if (!httpGet("https://www.sws-extension.org/", body, status, 8000, cancelled, 1000000)) {
-        r.state = 2; r.error = status == 0 ? "no connection" : "sws-extension.org answered " + juce::String(status);
+    bool got = false;
+    for (auto& u : urls) {
+        if (cancelled && cancelled()) break;
+        if (httpGet(u, body, status, 8000, cancelled, 4000000) && body.contains("<index")) { got = true; break; }
+    }
+    if (!got) { r.state = 2; r.error = status == 0 ? "no connection" : "the package list answered " + juce::String(status); return r; }
+    // ReaPack's names for the systems: Apple chip, Intel Mac, 64-bit Windows (same choice as for SWS: x64 on Windows)
+#if JUCE_WINDOWS
+    const juce::String platform = "win64";
+#elif JUCE_MAC
+    const juce::String platform = reaperRunsOnArm() ? "darwin-arm64" : "darwin64";
+#elif defined(__aarch64__) || defined(__arm64__)
+    const juce::String platform = "darwin-arm64";
+#else
+    const juce::String platform = "darwin64";
+#endif
+    juce::String best, link, time;
+    if (!Catalog::readReaPackIndex(body, package, platform, best, link, time, wanted)) {
+        r.state = 2;
+        r.error = wanted.isNotEmpty() ? "version " + wanted + " is not in the list" : juce::String("no version for this computer");
         return r;
     }
-#if JUCE_WINDOWS
-    const juce::String link = linkEndingWith(body, "-Windows-x64.exe");
-#elif JUCE_MAC
-    const juce::String link = appleSilicon() ? linkEndingWith(body, "-Darwin-arm64.dmg") : linkEndingWith(body, "-Darwin-x86_64.dmg");
-#elif defined(__aarch64__) || defined(__arm64__)
-    const juce::String link = linkEndingWith(body, "-Darwin-arm64.dmg");
-#else
-    const juce::String link = linkEndingWith(body, "-Darwin-x86_64.dmg");
-#endif
-    // ".../sws-2.14.0.7-Darwin-arm64.dmg" -> 2.14.0.7
-    const juce::String v = link.fromLastOccurrenceOf("/sws-", false, false).initialSectionContainingOnly("0123456789.");
-    if (link.isEmpty() || !plainTag(v) || v.isEmpty()) { r.state = 2; r.error = "no version"; return r; }
-    r.version = v;
+    r.version = best;
     r.asset = link;
-    r.page = "https://www.sws-extension.org/";
+    r.page = page;
     r.state = 1;
-    // (2026-12-13, PR #1: SWS installed without Assembler showed a grey "Installed"; Bernd wants every up-to-date item green)
-    // when the newest version went online: an SWS that someone installed after that is up to date
-    if (auto p = probe(link, 8000, cancelled); p.ok) { r.fileDate = p.modified; if (p.size > 0) r.size = p.size; }
-    juce::ignoreUnused(it);
+    // which file it is: remembered after the install, so that a change (e.g. an Intel REAPER replaced by the universal one)
+    // shows "Update" and brings the matching file
+    r.stamp = "platform " + platform;
+    // when the version went online: one installed after that (by hand or through ReaPack itself) counts as up to date
+    r.fileDate = juce::Time::fromISO8601(time);
+    if (auto p = probe(link, 8000, cancelled); p.ok && p.size > 0) r.size = p.size;
     return r;
+}
+
+static Remote fetchReaPack(const ItemDef& it, const Cancelled& cancelled) {
+    return fetchFromReaPackIndex({ "https://reapack.com/index.xml", "https://raw.githubusercontent.com/cfillion/reapack/master/index.xml" },
+                                 "ReaPack.ext", "https://reapack.com/", it.version, cancelled);
+}
+
+// Why (2026-12-21, Bernd's decision on the ReaPack card: "SWS bleibt, direkt als Datei"): SWS used to come from
+// sws-extension.org as a disk image (Mac: mounted, the extension copied out) or a setup program (Windows). The same SWS
+// release is in the ReaTeam Extensions list that ReaPack itself uses, with the extension as one plain file per system.
+// Assembler now copies that file into UserPlugins, like ReaPack: no disk image (the Mac's "can't be opened" trouble of
+// 2026-12-14 can't happen), no setup program, no password. Rejected: keeping the disk image/setup (more steps that can
+// fail) and leaving SWS to ReaPack (students would have to install it themselves, Assembler couldn't show its state).
+// Left out on purpose: SWS's Python helper (sws.py, only for Python ReaScripts) and the groove templates of its
+// Fingers tools - both optional extras the course doesn't use.
+static Remote fetchSws(const ItemDef& it, const Cancelled& cancelled) {
+    return fetchFromReaPackIndex({ "https://raw.githubusercontent.com/ReaTeam/Extensions/master/index.xml" },
+                                 "reaper-oss_SWS.ext", "https://www.sws-extension.org/", it.version, cancelled);
 }
 
 Remote Catalog::fetch(const ItemDef& it, const std::map<juce::String, KnownTool>& known) {
@@ -478,6 +620,7 @@ Remote Catalog::fetch(const ItemDef& it, const std::map<juce::String, KnownTool>
     }
     if (it.source == "reaper") return fetchReaper(it, cancelled);
     if (it.source == "sws") return fetchSws(it, cancelled);
+    if (it.source == "reapack") return fetchReaPack(it, cancelled);
     if (it.source == "url") {
         r.asset = it.link;
         const Probe p = probe(it.link, 8000, cancelled);
