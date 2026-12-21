@@ -11,6 +11,7 @@
 #include "Runner.h"
 #include "Util.h"
 #include "AdaData.h"
+#include "Vault.h"
 #include <cstdio>
 #include <memory>
 
@@ -206,6 +207,60 @@ int main(int argc, char** argv) {
         const juce::Time now = juce::Time::getCurrentTime();
         expect(ada::installTime(f) >= now - juce::RelativeTime::minutes(1) && ada::installTime(f) <= now + juce::RelativeTime::minutes(1), "install time of a file just put there");
         expect(ada::installTime(dir.getChildFile("missing")) == juce::Time(), "install time of a missing file: unknown");
+    }
+
+    // the REAPER license from Assembler (2026-12-21, request), in a made-up home folder
+    {
+        const juce::File home = juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("ada-license-check");
+        home.deleteRecursively();
+        home.createDirectory();
+        const juce::String realHome = juce::SystemStats::getEnvironmentVariable("HOME", {});
+        setenv("HOME", home.getFullPathName().toRawUTF8(), 1);
+        expect(!ada::reaperLicensed(), "license: none at first");
+        expect(ada::writeReaperLicense("  ").isNotEmpty() && !ada::reaperLicensed(), "license: an empty paste is refused");
+        expect(ada::writeReaperLicense("ABC-123").isNotEmpty() && !ada::reaperLicensed(), "license: a few letters are refused");
+        const juce::String key = "--- REAPER LICENSE ---\r\nname: Test Student\r\nKEY1234567890ABCDEFGHIJ\r\n";
+        expect(ada::writeReaperLicense("\n" + key + "\n\n").isEmpty() && ada::reaperLicensed(), "license: a key is saved");
+        expect(ada::reaperLicenseFile().loadFileAsString() == "--- REAPER LICENSE ---\nname: Test Student\nKEY1234567890ABCDEFGHIJ\n",
+               "license: saved without the spaces around it, with plain line breaks");
+        expect(ada::writeReaperLicense("a second key, long enough to be one 123456").isEmpty()
+               && ada::reaperFolder().getChildFile("reaper-license.rk.old").loadFileAsString().contains("Test Student"),
+               "license: the license that was there is kept as .old");
+        setenv("HOME", realHome.toRawUTF8(), 1);
+        home.deleteRecursively();
+    }
+
+    // the locked licenses (2026-12-21, request): a vault the admin page's code made (node, admin/index.html's makeVault)
+    {
+        // HMAC-SHA256 test case 2 of RFC 4231
+        const juce::MemoryBlock h = ada::hmacSha256(juce::MemoryBlock("Jefe", 4), juce::MemoryBlock("what do ya want for nothing?", 28));
+        expect(juce::String::toHexString(h.getData(), (int)h.getSize(), 0) == "5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843", "vault: HMAC-SHA256");
+        const juce::MemoryBlock pk = ada::pbkdf2Sha256("pw", juce::MemoryBlock("salt", 4), 2, 64);
+        expect(juce::String::toHexString(pk.getData(), (int)pk.getSize(), 0).startsWith("061df616343cb988307172e2c3074be6"), "vault: PBKDF2-HMAC-SHA256");
+        const juce::String json = juce::String::fromUTF8("{\"v\":1,\"label\":\"2026/27\",\"iter\":60000,\"groups\":[{\"role\":\"student\",\"salt\":\"SZ6gRVYs2TBdK7NCb+BUFA==\",\"nonce\":\"qHloNejVssB+gz3El60frg==\",\"data\":\"mYfi5psc+42hnaHWYyUdX8TtIxmflZmGw3ehj3fSCzJ7JZ0zwvkzEH85Nm4KDx/dTSWnQ1KdGM/qC6YbQ8C+YEsnUKOv+4nBcLTwF2VuI1fm4sBme52w1fGGa4aXxoGettS2mLthOYO4KA==\",\"tag\":\"DIWdYczaufBztHrTizv5QiRlCXnsOL00Wz8VXgGNN6U=\"},{\"role\":\"teacher\",\"salt\":\"uAaxqcQDBykbHs0nLZbHDg==\",\"nonce\":\"fKadMQsBikOS8zpQnORp+w==\",\"data\":\"hYtpnbCi5T2jdrE1n+VOGj8K+FhsmHatBgrvlnbLSHd5MwkMvyjeZaSxslCLyIDHYDCbdfHvhbG648vKtya7xHsQcU48mS55vtwpR7tJUDBPYs7ySMduOW9/lSv8/41EQeFYzAisxJk=\",\"tag\":\"Dfnam+Jwl1VlyffIIBm70lN0rlwGr+zKbTS9mYVX4ug=\"}]}");
+        const ada::Vault v = ada::parseVault(juce::JSON::parse(json));
+        expect(v.groups.size() == 2 && v.label == "2026/27", "vault: two groups and the school year");
+        ada::VaultValues out;
+        const auto t0 = juce::Time::getMillisecondCounterHiRes();
+        const bool st = ada::openVault(v, juce::String::fromUTF8("F\xc3\xbcnf gr\xc3\xbcne F\xc3\xbc" "chse h\xc3\xb6ren Musik"), out);
+        std::printf("      (opening took %.0f ms)\n", juce::Time::getMillisecondCounterHiRes() - t0);
+        expect(st && out.role == "student" && out.soundly == "STUDENT26" && out.reaper.contains("HTL Spengergasse\nKEY1234567890"), "vault: the students' password opens their values");
+        ada::VaultValues tv;
+        expect(ada::openVault(v, "teacher pass phrase 2026", tv) && tv.role == "teacher" && tv.soundly == "TEACH26" && tv.reaper == out.reaper, "vault: the teachers' password opens theirs");
+        ada::VaultValues no;
+        expect(!ada::openVault(v, "wrong", no) && no.reaper.isEmpty(), "vault: a wrong password opens nothing");
+        juce::var bad = juce::JSON::parse(json);
+        bad["groups"][0].getDynamicObject()->setProperty("data", "AAAA" + bad["groups"][0]["data"].toString().substring(4));
+        expect(!ada::openVault(ada::parseVault(bad), juce::String::fromUTF8("F\xc3\xbcnf gr\xc3\xbcne F\xc3\xbc" "chse h\xc3\xb6ren Musik"), no), "vault: a changed byte opens nothing");
+        // a vault the admin page itself locked in a browser: ADA_VAULT_FILE=<json> ADA_VAULT_PW=<password> ada_checks
+        const juce::String vf = juce::SystemStats::getEnvironmentVariable("ADA_VAULT_FILE", {});
+        if (vf.isNotEmpty()) {
+            ada::VaultValues pv;
+            const bool ok = ada::openVault(ada::parseVault(juce::JSON::parse(juce::File(vf).loadFileAsString())),
+                                           juce::SystemStats::getEnvironmentVariable("ADA_VAULT_PW", {}), pv);
+            std::printf("      (page vault: %s, %s, %s)\n", pv.role.toRawUTF8(), pv.soundly.toRawUTF8(), pv.reaper.replace("\n", " | ").toRawUTF8());
+            expect(ok, "vault: the admin page's own vault opens");
+        }
     }
 
     std::printf("%s\n", failures == 0 ? "all checks passed" : "SOME CHECKS FAILED");
