@@ -147,6 +147,14 @@ bool Catalog::parse(const juce::String& json, Manifest& m) {
 #endif
             const juce::var src = t["source"];
             d.source = str(src, "type");
+            // Why (2026-12-21, Bernd: "Schülerinnen sollen so wenig wie möglich konfigurieren, alles an seinem richtigen
+            // Platz, ich will als Admin volle Kontrolle"): for SWS and ReaPack, Bernd's entry decides what students see
+            // (shown or hidden, name, text, section, Mac/Windows); how and where they are installed is Assembler's own,
+            // so a link or "dmg" in the list can't put a web page or the old disk image in the place of the right file.
+            if (d.id == "sws" || d.id == "reapack") {
+                d.source = d.id;
+                d.kind = "extension";
+            }
             const juce::var ins = t["install"];
 #if JUCE_WINDOWS
             d.installType = str(ins, "winType");
@@ -190,9 +198,10 @@ bool Catalog::parse(const juce::String& json, Manifest& m) {
                 if (!plain(d.repo, 100, "/._-") || d.repo.indexOfChar('/') <= 0 || d.repo.contains("..")) continue;
                 if (!knownType(d.installType)) continue;
             } else if (d.source == "reaper" || d.source == "sws" || d.source == "reapack") {
-                // (2026-12-21, Bernd's decision) SWS is copied as a plain extension file now, whatever the published
-                // list still says (Bernd's list on dmajorsound.com has "dmg" / "exe" from before)
-                if (d.source == "sws") {
+                // (2026-12-21, Bernd's decision) SWS (like ReaPack) is copied as a plain extension file, whatever the
+                // published list says (Bernd's list on dmajorsound.com has "dmg" / "exe" for SWS from before)
+                if (d.source == "sws" || d.source == "reapack") {
+                    d.detectId = d.source == "sws" ? "extension reaper_sws" : "extension reaper_reapack";
 #if JUCE_WINDOWS
                     d.installType = "dll";
 #else

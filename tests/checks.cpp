@@ -324,6 +324,17 @@ int main(int argc, char** argv) {
                 "install": { "macType": "dmg", "winType": "exe", "winArgs": "/S", "admin": true, "detectMac": "extension reaper_sws" } } ] })json", old);
             expect(okOld && old.items.size() == 1 && old.items[0].installType == "dylib" && !old.items[0].admin, "SWS: an old list's \"dmg\" becomes a file copy");
         }
+        {   // a ReaPack entry as a plain link to the web page (like the admin page's old sample): Assembler's own way wins,
+            // Bernd's texts and "hidden" stay
+            ada::Manifest lk;
+            const bool okLk = ada::Catalog::parse(R"json({ "schema": 1, "revision": 4, "items": [ { "id": "reapack", "name": "ReaPack (course)",
+                "what": "For the scripts we use", "group": "REAPER", "kind": "app", "visible": false,
+                "source": { "type": "url", "detect": "manual", "version": "1.2.5", "mac": "https://reapack.com/", "win": "https://reapack.com/" },
+                "install": { "macType": "dmg", "winType": "exe" } } ] })json", lk);
+            expect(okLk && lk.items.size() == 1 && lk.items[0].source == "reapack" && lk.items[0].installType == "dylib"
+                   && lk.items[0].link.isEmpty() && lk.items[0].name == "ReaPack (course)" && !lk.items[0].visible
+                   && lk.items[0].detectId == "extension reaper_reapack", "ReaPack: a link entry installs the right file; Bernd's text and hiding stay");
+        }
         // a real list, downloaded by hand: ADA_INDEX_FILE=<index.xml> ADA_INDEX_PACKAGE=<name> ada_checks
         const juce::String ixf = juce::SystemStats::getEnvironmentVariable("ADA_INDEX_FILE", {});
         if (ixf.isNotEmpty()) {
