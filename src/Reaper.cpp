@@ -265,6 +265,15 @@ static bool configEntrySkipped(const juce::String& name) {
     return false;
 }
 
+// Why (2026-12-22, bug, Bernd's log "triode_Subtract 1db ... can't be written"): Windows allows 259 characters for a file's
+// whole path and 247 for a folder's. Four ReaTeam scripts in Bernd's package are longer, and the first one stopped the
+// whole package half way. Now such files are left out and named in the log, everything else goes in. Rejected: writing them
+// anyway with Windows' long path form, because REAPER may not be able to open them.
+bool tooLongForWindows(const juce::String& folder, const juce::String& name) {
+    const juce::String full = folder + "/" + name;
+    return full.length() > 259 || full.upToLastOccurrenceOf("/", false, false).length() > 247;
+}
+
 // reaper.ini without the maker's own folders, recent files and audio device
 static juce::String cleanedReaperIni(const juce::String& text, const juce::String& reaperDir) {
     juce::StringArray keep;
@@ -291,6 +300,9 @@ ConfigResult applyConfigZip(const juce::File& zipFile, const juce::File& rf, con
     for (int e = 0; e < z.getNumEntries(); e++) {
         auto* en = z.getEntry(e);
         if (en == nullptr || en->filename.endsWith("/") || configEntrySkipped(en->filename)) continue;
+#if JUCE_WINDOWS
+        if (tooLongForWindows(rf.getFullPathName(), en->filename)) { r.leftOut.add(en->filename); continue; }
+#endif
         const juce::File dst = rf.getChildFile(en->filename);
         if (dst.existsAsFile() && backup != juce::File()) {   // what the student had stays safe in the backup folder the student picked
             const juce::File b = backup.getChildFile(en->filename);

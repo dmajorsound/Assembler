@@ -80,11 +80,14 @@ juce::String mergeReaPackIni(const juce::String& current, const std::vector<ReaP
 struct ConfigResult {
     int taken = 0;                 // files put into REAPER's folder
     juce::String problem;          // "" = it worked
+    juce::StringArray leftOut;     // files whose path is too long for Windows
     bool kbMerged = false;         // the package had shortcuts (reaper-kb.ini)
     juce::StringArray kbWritten;   // then: the shortcut lines of the package that are in reaper-kb.ini now
     bool rpMerged = false;         // the package had ReaPack lists (reapack.ini)
     juce::StringArray rpWritten;   // then: the names of those lists
 };
+// folder + name (with "/") is longer than Windows allows
+bool tooLongForWindows(const juce::String& folder, const juce::String& name);
 ConfigResult applyConfigZip(const juce::File& zipFile, const juce::File& rf, const juce::File& backup, const juce::File& work,
                             bool keepOwnKeys, const juce::StringArray& previousKb, const juce::StringArray& previousRp = {},
                             const juce::StringArray& rpFromAdmin = {});
