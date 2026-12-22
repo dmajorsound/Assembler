@@ -19,8 +19,8 @@ on:
         default: ""
 
 env:
-  VERSION: "0.1.21 beta"              # shown in the footer and the installers
-  FILEVER: "0.1.21"              # used in the file names
+  VERSION: "0.1.22 beta"              # shown in the footer and the installers
+  FILEVER: "0.1.22"              # used in the file names
   JUCE_COMMIT: d60b7a78030661574a615b586d9325ba7a7fa7dd   # JUCE 9.0.5, the same as Collector and Ahh!
   TEST_FILE_MAC: https://github.com/dmajorsound/Binocular/releases/download/v1.0.9/Binocular-1.0.9-mac.dmg
   TEST_FILE_WIN: https://github.com/dmajorsound/Binocular/releases/download/v1.0.9/Binocular_1.0.9_installer_win64.exe
@@ -60,13 +60,15 @@ jobs:
       - name: Build the checks
         run: |
           cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DJUCE_DIR="$GITHUB_WORKSPACE/juce"
-          cmake --build build --target ada_checks ada_snapshot
+          cmake --build build --target ada_checks ada_snapshot ada_click_test
       - name: Manifest, shortcut merge, targets, Mac install script
         run: |
           build/ada_checks_artefacts/Release/ada_checks "$RUNNER_TEMP/checks"
           sh -n "$RUNNER_TEMP/checks/install.sh"
           sh -n "$RUNNER_TEMP/checks/install-alfred.sh"
           bash --posix -n "$RUNNER_TEMP/checks/install.sh"
+      - name: Click test (a home folder of its own, the test writes a made-up license)
+        run: mkdir -p "$RUNNER_TEMP/home" && HOME="$RUNNER_TEMP/home" build/ada_click_test_artefacts/Release/ada_click_test
       - name: Window pictures
         run: build/ada_snapshot_artefacts/Release/ada_snapshot "$RUNNER_TEMP/shots"
       - uses: actions/upload-artifact@v4
@@ -90,9 +92,12 @@ jobs:
       - name: Configure
         run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DJUCE_DIR="$GITHUB_WORKSPACE/juce" -DADA_VERSION_SHOWN="$VERSION" -DCMAKE_OSX_ARCHITECTURES="arm64;x86_64"
       - name: Build
-        run: cmake --build build --config Release --target Assembler ada_download_test -j 4
+        run: cmake --build build --config Release --target Assembler ada_download_test ada_click_test -j 4
       - name: Check the download (asks about and fetches a released installer with Assembler's code)
         run: build/ada_download_test_artefacts/Release/ada_download_test "$TEST_FILE_MAC" "$RUNNER_TEMP"
+      # Why on both systems (2026-12-22, bug): dead buttons on the license card were reported from Windows, asked for Mac too
+      - name: Click test (every button of the cards)
+        run: build/ada_click_test_artefacts/Release/ada_click_test
       - name: Sign (ad hoc) and check
         run: |
           mkdir -p dmg/.background
@@ -159,9 +164,12 @@ jobs:
       - name: Configure
         run: cmake -S . -B build -A x64 -DJUCE_DIR="${{ github.workspace }}/juce" -DADA_VERSION_SHOWN="${{ env.VERSION }}"
       - name: Build
-        run: cmake --build build --config Release --target Assembler ada_download_test -j 4
+        run: cmake --build build --config Release --target Assembler ada_download_test ada_click_test -j 4
       - name: Check the download (asks about and fetches a released installer with Assembler's code)
         run: build/ada_download_test_artefacts/Release/ada_download_test.exe "${{ env.TEST_FILE_WIN }}" "$env:RUNNER_TEMP"
+      # Why on both systems (2026-12-22, bug): dead buttons on the license card were reported from Windows, asked for Mac too
+      - name: Click test (every button of the cards)
+        run: build/ada_click_test_artefacts/Release/ada_click_test.exe
       - name: Setup (.exe)
         shell: pwsh
         run: |

@@ -39,6 +39,10 @@ juce::Time installTime(const juce::File& f);
 // (runs pkgutil on the Mac: call it from a background thread)
 InstalledInfo detectInstalled(const ItemDef& it, const KnownTool* known);
 
+// Windows: where Assembler keeps the Kilohearts Installer app (the student's own apps folder, no administrator rights).
+// Why (2026-12-22, bug): see keepKilohearts in Runner.cpp.
+juce::File kiloheartsCopy();
+
 // the plug-in folders of this system: format -> folder
 std::map<juce::String, juce::File> pluginFolders(bool userLevel);
 // plug-in files whose name contains the words (spaces, dashes, case ignored); the formats found are added to "formats"

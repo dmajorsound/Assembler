@@ -321,7 +321,8 @@ bool Catalog::assetFits(const juce::String& url, const ItemDef& it, bool known) 
 #if JUCE_WINDOWS
     if (it.installType == "zip" && (name.contains("mac") || name.contains("osx") || name.contains("darwin"))) return false;
 #else
-    if (it.installType == "zip" && (name.contains("win") || name.contains("windows"))) return false;
+    // (2026-12-22, bug: "darwin", a usual name for the Mac, has "win" in it)
+    if (it.installType == "zip" && name.replace("darwin", "").contains("win")) return false;
 #endif
     return true;
 }

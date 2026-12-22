@@ -106,6 +106,21 @@ const Guide* guideFor(const juce::String& id) {
     return f == g.end() ? nullptr : &f->second;
 }
 
+#if JUCE_WINDOWS
+// an app's entry in the Start menu (its name starts with the given text), or an empty File.
+// Why (2026-12-22, check of the whole app): a setup can put its app in a folder Assembler doesn't know; the Start menu
+// has it anyway. Only looked at after the usual folders.
+juce::File startMenuEntry(const juce::String& name) {
+    for (auto* var : { "APPDATA", "ProgramData" }) {
+        const juce::String base = juce::SystemStats::getEnvironmentVariable(var, {});
+        if (base.isEmpty()) continue;
+        for (auto& f : juce::File(base).getChildFile("Microsoft\\Windows\\Start Menu\\Programs").findChildFiles(juce::File::findFiles, true, "*.lnk"))
+            if (f.getFileName().startsWithIgnoreCase(name) && !f.getFileName().containsIgnoreCase("uninstall")) return f;
+    }
+    return {};
+}
+#endif
+
 // Where the Kilohearts Installer app is, or an empty File when it isn't on this computer.
 // Why (2026-12-21, Bernd's wish): Assembler opens it by itself after every run on a computer that has it (see
 // runFinished), so it has to know whether it is there; before, only the "Open Kilohearts Installer" button used these paths.
@@ -116,10 +131,12 @@ juce::File kiloheartsInstaller() {
         if (f.isDirectory()) return f;
     }
 #elif JUCE_WINDOWS
-    for (auto base : { juce::File::getSpecialLocation(juce::File::globalApplicationsDirectory), juce::File::getSpecialLocation(juce::File::userApplicationDataDirectory).getChildFile("Programs") }) {
-        const juce::File f = base.getChildFile("Kilohearts/Kilohearts Installer.exe");
-        if (f.existsAsFile()) return f;
+    for (auto base : { juce::File::getSpecialLocation(juce::File::globalApplicationsDirectory).getChildFile("Kilohearts/Kilohearts Installer.exe"), kiloheartsCopy() }) {
+        // (2026-12-22, bug: apps for one user are in AppData\Local\Programs, Assembler looked in AppData\Roaming. The copy
+        // Assembler itself puts there is kiloheartsCopy)
+        if (base.existsAsFile()) return base;
     }
+    if (const auto f = startMenuEntry("Kilohearts Installer"); f != juce::File()) return f;
 #endif
     return {};
 }
@@ -560,8 +577,8 @@ juce::String MainComponent::beforeText(const ItemDef& it) const {
     if (it.isFiles()) return "Assembler saves a backup first (in a folder you choose), then copies the course files into REAPER.";
     if (it.installType == "dylib" || it.installType == "dll") return "Assembler copies it into your REAPER folder. Please quit REAPER first.";
     // (2026-12-21, Bernd's wish: say before the run that the plug-ins are installed by the student, not by Assembler)
-    if (it.id == "kilohearts") return juce::String(win ? "Windows asks for permission." : "Your Mac asks for your password.")
-                                      + " Then the Kilohearts Installer opens. In it you install the plug-ins yourself, Assembler shows you how.";
+    if (it.id == "kilohearts") return juce::String(win ? "" : "Your Mac asks for your password. ")
+                                      + "Then the Kilohearts Installer opens. In it you install the plug-ins yourself, Assembler shows you how.";
     if (it.isPlugin() && snap.knownFor(it) != nullptr)
         return present && iit->second.version.isNotEmpty() ? "Replaces your version " + shownVersion(iit->second.version) + ". Takes a few seconds."
                                                            : juce::String("Installs in a few seconds.");
@@ -1478,6 +1495,8 @@ struct HelpLayer final : juce::Component {
         keyBox.setBorder({});
         keyBox.onTextChange = [this] { if (problem.isNotEmpty()) { problem.clear(); place(); repaint(); } };
         keyBox.onReturnKey = [this] { if (st == password) go(); };
+        // Why (2026-12-22, found with the dead buttons): the text box swallows Esc, so keyPressed below never saw it
+        keyBox.onEscapeKey = [this] { m.closeHelp(); };
         addChildComponent(keyBox);
         const bool locked = !m.snap.manifest.vault.empty();
         if (kind == MainComponent::licenseHelp)
@@ -1515,7 +1534,12 @@ struct HelpLayer final : juce::Component {
     }
 
     static constexpr int W = 540, PADX = 32;
-    juce::Rectangle<int> card() const {
+    // Why (2026-12-22, bug: "Choose file", "Cancel" and "Activate" did nothing, Bernd on Windows; on the Mac it was the
+    // same): measuring the card fills btns with places counted from the window's top left corner. paint() measured
+    // again each time, so after the first drawing every click area lay away from its button. Now only place() measures,
+    // keeps the result in cardArea and then puts the click areas in the right place; paint() only draws.
+    juce::Rectangle<int> cardArea;
+    juce::Rectangle<int> measureCard() const {
         const int w = juce::jmin(W, getWidth() - 80);
         const int h = juce::jmin(lay(nullptr, { 0, 0, w, 2000 }), getHeight() - 40);
         return { (getWidth() - w) / 2, (getHeight() - h) / 2, w, h };
@@ -1692,7 +1716,7 @@ struct HelpLayer final : juce::Component {
     void paint(juce::Graphics& g) override {
         const auto& L = Look::get();
         const auto& p = L.pal();
-        const auto r = card();
+        const auto r = cardArea;
         g.setColour(juce::Colours::black.withAlpha(L.isDark() ? 0.55f : 0.28f));
         g.fillAll();
         juce::DropShadow(juce::Colours::black.withAlpha(0.22f), 28, { 0, 8 }).drawForRectangle(g, r);
@@ -1704,8 +1728,9 @@ struct HelpLayer final : juce::Component {
     }
     void resized() override { place(); }
     void place() {
+        cardArea = measureCard();
         boxArea = {};
-        lay(nullptr, card());
+        lay(nullptr, cardArea);   // (after measuring: this one says where the buttons and the text box really are)
         keyBox.setVisible(st == password || (kind == MainComponent::licenseHelp && st == paste));
         keyBox.setBounds(boxArea.reduced(2));
     }
@@ -1732,7 +1757,7 @@ struct HelpLayer final : juce::Component {
                 juce::SystemClipboard::copyTextToClipboard(m.unlocked.soundly);
                 copied = true; place(); repaint();
                 return;
-            case bOpen: m.openSoundly(); return;
+            case bOpen: if (m.testMode) m.testSoundlyAsked = true; else m.openSoundly(); return;
             default: return;
         }
     }
@@ -1775,21 +1800,31 @@ struct HelpLayer final : juce::Component {
     }
     void activatePasted(const juce::String& text) {
         problem = writeReaperLicense(text);
-        if (problem.isEmpty()) { setState(saved); m.relayout(); }
+        if (problem.isEmpty()) {
+            // Why (2026-12-22, check of the whole app): the student's own key isn't one from Assembler any more, so next
+            // year's class license is not offered in its place (the rule at newLicenseWaiting)
+            settings().removeValue("license.applied");
+            settings().saveIfNeeded();
+            setState(saved);
+            m.relayout();
+        }
         else { place(); repaint(); }
     }
     // a reaper-license.rk the student saved from the mail: the same as pasting its text
     void chooseFile() {
+        if (m.testMode) { m.testFileAsked = true; return; }   // (the click test: no real dialog)
         chooser = std::make_unique<juce::FileChooser>("Choose your REAPER license file",
                                                       juce::File::getSpecialLocation(juce::File::userHomeDirectory).getChildFile("Downloads"), "*.rk;*.txt");
         chooser->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
                              [w = juce::Component::SafePointer<HelpLayer>(this)](const juce::FileChooser& fc) {
-            if (w == nullptr || !fc.getResult().existsAsFile()) return;
-            const juce::File f = fc.getResult();
-            if (f.getSize() > 64000) { w->problem = "This file is much bigger than a REAPER license file."; w->place(); w->repaint(); return; }
-            w->keyBox.setText(f.loadFileAsString(), false);
-            w->activatePasted(w->keyBox.getText());
+            if (w != nullptr) w->fileChosen(fc.getResult());
         });
+    }
+    void fileChosen(const juce::File& f) {
+        if (!f.existsAsFile()) return;   // (the dialog was cancelled)
+        if (f.getSize() > 64000) { problem = "This file is much bigger than a REAPER license file."; place(); repaint(); return; }
+        keyBox.setText(f.loadFileAsString(), false);
+        activatePasted(keyBox.getText());
     }
 
     MainComponent& m;
@@ -1834,6 +1869,28 @@ void MainComponent::setTestHelp(int kind, const juce::String& pasted, int state,
     h->problem = error;
     if (state == HelpLayer::saved) setTestLicensed(true);   // saved: the button in the list is gone
     h->place();
+}
+
+std::vector<std::pair<int, juce::Rectangle<int>>> MainComponent::testHelpButtons() {
+    std::vector<std::pair<int, juce::Rectangle<int>>> r;
+    if (auto* h = static_cast<HelpLayer*>(helpLayer.get())) { h->place(); for (auto& b : h->btns) r.push_back({ b.id, b.r }); }
+    return r;
+}
+juce::Rectangle<int> MainComponent::testHelpCard() const { auto* h = static_cast<HelpLayer*>(helpLayer.get()); return h != nullptr ? h->cardArea : juce::Rectangle<int>(); }
+int MainComponent::testHelpState() const { auto* h = static_cast<HelpLayer*>(helpLayer.get()); return h != nullptr ? (int)h->st : -1; }
+juce::String MainComponent::testHelpProblem() const { auto* h = static_cast<HelpLayer*>(helpLayer.get()); return h != nullptr ? h->problem : juce::String(); }
+void MainComponent::testChosenFile(const juce::File& f) { if (auto* h = static_cast<HelpLayer*>(helpLayer.get())) h->fileChosen(f); }
+
+juce::StringArray MainComponent::testDeadHits() const {
+    juce::StringArray bad;
+    for (auto& h : hits) {
+        const auto r = onScreen(h);
+        // (what is scrolled out of view, the empty places in the footer: nothing to click there now)
+        if (h.r.isEmpty() || (h.region == 1 && !mainRect().contains(r.getCentre())) || (h.region == 2 && !sideList.contains(r.getCentre()))) continue;
+        const Hit* got = hitAt(r.getCentre());
+        if (got != &h || !getLocalBounds().contains(r)) bad.add("kind " + juce::String((int)h.kind) + " index " + juce::String(h.index) + " at " + r.toString());
+    }
+    return bad;
 }
 
 bool MainComponent::reaperActivated() const { return testLicensed >= 0 ? testLicensed == 1 : reaperLicensed(); }
@@ -1884,7 +1941,7 @@ void MainComponent::unlockWithSaved() {
     });
 }
 
-void MainComponent::openSoundly() const {
+void MainComponent::openSoundly() {
 #if JUCE_MAC
     for (auto f : { juce::File("/Applications/Soundly.app"),
                     juce::File::getSpecialLocation(juce::File::userHomeDirectory).getChildFile("Applications/Soundly.app") })
@@ -1895,7 +1952,13 @@ void MainComponent::openSoundly() const {
                     juce::File::getSpecialLocation(juce::File::globalApplicationsDirectory).getChildFile("Soundly/Soundly.exe"),
                     juce::File::getSpecialLocation(juce::File::globalApplicationsDirectoryX86).getChildFile("Soundly/Soundly.exe") })
         if (f.existsAsFile()) { f.startAsProcess(); return; }
+    if (const auto f = startMenuEntry("Soundly"); f != juce::File()) { f.startAsProcess(); return; }
 #endif
+    // Why (2026-12-22, check of the whole app): when Soundly wasn't where Assembler looks, the button did nothing at all
+    juce::AlertWindow::showAsync(juce::MessageBoxOptions().withIconType(juce::MessageBoxIconType::InfoIcon)
+        .withTitle("Assembler can't find Soundly")
+        .withMessage(onWindows() ? "Please open Soundly from the Start menu." : "Please open Soundly from your Applications folder.")
+        .withButton("OK", 1).withAssociatedComponent(this), nullptr);
 }
 
 void MainComponent::closeNote() {
@@ -2378,33 +2441,36 @@ void MainComponent::startRun(bool uninstall) {
         const juce::File start = last.isDirectory() ? last : docs;
         chooser = std::make_unique<juce::FileChooser>("Where should Assembler save your backup? (Pick a folder)", start, "");
         chooser->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectDirectories,
-                             [w = juce::WeakReference<MainComponent>(this), uninstall](const juce::FileChooser& fc) {
+                             [w = juce::WeakReference<MainComponent>(this), pl](const juce::FileChooser& fc) {
             if (w == nullptr) return;
             const auto f = fc.getResult();
             if (!f.isDirectory()) {
                 juce::AlertWindow::showAsync(juce::MessageBoxOptions().withIconType(juce::MessageBoxIconType::InfoIcon)
-                    .withTitle("Nothing was installed")
-                    .withMessage("Assembler needs a folder for your backup first. Click Install again and pick one.")
+                    // (2026-12-22, check of the whole app: before, it said "installed" also when removing)
+                    .withTitle(pl.uninstall ? "Nothing was removed" : "Nothing was installed")
+                    .withMessage("Assembler needs a folder for your backup first. Please try again and pick one.")
                     .withButton("OK", 1).withAssociatedComponent(w.get()), nullptr);
                 return;
             }
             settings().setValue("backup.dir", f.getFullPathName());
             settings().saveIfNeeded();
-            w->beginRun(uninstall, f);
+            w->beginRun(pl, f);
         });
         return;
     }
-    beginRun(uninstall, juce::File());
+    beginRun(pl, juce::File());
 }
 
-void MainComponent::beginRun(bool uninstall, const juce::File& backupDir) {
+// Why the plan comes along (2026-12-22, bug): it used to be made again here, after the student picked the backup folder.
+// By then the "forced" mark of "Reinstall shortcuts" was gone, so with "Back up my REAPER settings first" ticked (the
+// default) and up-to-date shortcuts nothing happened. Now the run is what the student clicked.
+void MainComponent::beginRun(Plan pl, const juce::File& backupDir) {
     if (testMode || runner.isRunning()) return;
-    Plan pl = makePlan(uninstall);
     pl.backupDir = backupDir;
     if (pl.items.empty()) return;
     runQueue.clear();
     for (auto& it : pl.items) runQueue.push_back(it.item.id);
-    runUninstall = uninstall;
+    runUninstall = pl.uninstall;
     doneKeys.clear();
     foundKilohearts = false;
     khOpened = false;
@@ -2527,15 +2593,22 @@ void MainComponent::mailLogToSupport() {
         tail = lines[i] + "\n" + tail;
         n += lines[i].length();
     }
-    juce::String body;
-    body << "Hello,\n\nsome steps in Assembler didn't work:\n" << failedList << "\n"
-         << (savedLog.existsAsFile() ? "The whole log is attached: " + savedLog.getFileName() + " (on my Desktop).\n\n"
-                                     : "Please find the log here: " + logPlace() + "\n\n")
-         << "Assembler " << ADA_VERSION_SHOWN << ", " << juce::SystemStats::getOperatingSystemName() << "\n\n"
-         << "The last lines of the log:\n" << tail;
-    const juce::String subject = "Assembler " + juce::String(ADA_VERSION_SHOWN) + ": installation problem";
-    const juce::String link = "mailto:" + juce::String(kSupport) + "?subject=" + juce::URL::addEscapeChars(subject, true)
-                            + "&body=" + juce::URL::addEscapeChars(body.replace("\n", "\r\n"), true);
+    juce::String link;
+    // Why the loop (2026-12-22, check of the whole app): Windows opens links only up to about 2000 characters, and spaces and
+    // line breaks count three times in a mail link. A longer mail would not open at all: the oldest log lines go until it fits.
+    for (;;) {
+        juce::String body;
+        body << "Hello,\n\nsome steps in Assembler didn't work:\n" << failedList << "\n"
+             << (savedLog.existsAsFile() ? "The whole log is attached: " + savedLog.getFileName() + " (on my Desktop).\n\n"
+                                         : "Please find the log here: " + logPlace() + "\n\n")
+             << "Assembler " << ADA_VERSION_SHOWN << ", " << juce::SystemStats::getOperatingSystemName() << "\n\n"
+             << "The last lines of the log:\n" << tail;
+        const juce::String subject = "Assembler " + juce::String(ADA_VERSION_SHOWN) + ": installation problem";
+        link = "mailto:" + juce::String(kSupport) + "?subject=" + juce::URL::addEscapeChars(subject, true)
+                                + "&body=" + juce::URL::addEscapeChars(body.replace("\n", "\r\n"), true);
+        if (link.length() <= 2000 || tail.isEmpty()) break;
+        tail = tail.fromFirstOccurrenceOf("\n", false, false);
+    }
     if (savedLog.existsAsFile()) savedLog.revealToUser();
     const bool opened = juce::URL(link).launchInDefaultBrowser();
     logHandled = true;

@@ -86,6 +86,9 @@ juce::String macInstallScript(const std::vector<PlanItem*>& items, const juce::F
 // Alfred 0.55 or newer is installed: the old Enhance model files (Restore, Sidon) are deleted afterwards (see Runner.cpp)
 bool dropsOldEnhance(const PlanItem& it);
 
+// Windows: did a setup work? Its exit code, and for REAPER also what is on the computer afterwards (see Runner.cpp)
+bool setupWorked(const juce::String& id, int exitCode, const juce::String& wanted, const juce::String& nowInstalled);
+
 // the folder Assembler downloads into
 juce::File workFolder();
 

@@ -428,6 +428,12 @@ int main(int argc, char** argv) {
                && rm.items[0].reapackLists[0].autoinstall, "manifest: Bernd's ReaPack lists read, broken ones left out");
     }
 
+    // Why (2026-12-22, bug): REAPER's setup ended with 1223 on Bernd's computer although REAPER was installed
+    expect(ada::setupWorked("reaper", 1223, "7.86", "7.86") && ada::setupWorked("reaper", 1223, "7.86", "7.87"), "setup: REAPER 1223, but installed = worked");
+    expect(!ada::setupWorked("reaper", 1223, "7.86", "7.80") && !ada::setupWorked("reaper", 1223, "7.86", {}) && !ada::setupWorked("reaper", 1223, {}, "7.86")
+           && !ada::setupWorked("reaper", 2, "7.86", "7.86") && !ada::setupWorked("ahhh", 1223, "1.0", "1.0"), "setup: 1223 without the new REAPER, other codes and other items stay errors");
+    expect(ada::setupWorked("ahhh", 0, {}, {}) && ada::setupWorked("ahhh", 3010, {}, {}), "setup: 0 and 3010 = worked");
+
     std::printf("%s\n", failures == 0 ? "all checks passed" : "SOME CHECKS FAILED");
     return failures == 0 ? 0 : 1;
 }
