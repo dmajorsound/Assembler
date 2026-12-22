@@ -434,6 +434,25 @@ int main(int argc, char** argv) {
            && !ada::setupWorked("reaper", 2, "7.86", "7.86") && !ada::setupWorked("ahhh", 1223, "1.0", "1.0"), "setup: 1223 without the new REAPER, other codes and other items stay errors");
     expect(ada::setupWorked("ahhh", 0, {}, {}) && ada::setupWorked("ahhh", 3010, {}, {}), "setup: 0 and 3010 = worked");
 
+    // Why (2026-12-22, Bernd's wish): on Windows Assembler runs the programs' own uninstallers
+    {
+        juce::String exe; juce::StringArray a;
+        expect(ada::silentUninstall("\"C:\\Program Files\\REAPER (x64)\\Uninstall.exe\"", "nsis", exe, a) && exe == "C:\\Program Files\\REAPER (x64)\\Uninstall.exe"
+               && a == juce::StringArray("/S"), "uninstall: REAPER runs silently");
+        expect(ada::silentUninstall("C:\\Program Files\\Soundly\\Uninstall.exe /S", "nsis", exe, a) && exe == "C:\\Program Files\\Soundly\\Uninstall.exe" && a.size() == 1,
+               "uninstall: a path without quotes");
+        expect(ada::silentUninstall("\"C:\\ProgramData\\dmajorsound\\Alfred\\unins000.exe\" /SILENT", {}, exe, a) && a[0] == "/VERYSILENT" && a.size() == 3, "uninstall: Inno Setup without a window");
+        expect(ada::silentUninstall("MsiExec.exe /I{12345678-1234-1234-1234-1234567890AB}", {}, exe, a) && a[0] == "/x" && a[1] == "{12345678-1234-1234-1234-1234567890AB}", "uninstall: msi removes, never repairs");
+        expect(!ada::silentUninstall("MsiExec.exe /I{12 & calc}", {}, exe, a) && !ada::silentUninstall("\"C:\\x\\remove.exe\"", {}, exe, a) && !ada::silentUninstall("cmd /c del", {}, exe, a),
+               "uninstall: an unknown kind isn't started");
+        expect(ada::sameProgram("REAPER (x64)", "REAPER") && ada::sameProgram("Soundly", "Soundly") && ada::sameProgram("TDR Nova version 2.2.3", "TDR Nova") && ada::sameProgram("Soundly 1.9", "Soundly")
+               && !ada::sameProgram("Soundly Place it", "Soundly") && !ada::sameProgram("REAPER Tools", "REAPER") && !ada::sameProgram("Soundlyx", "Soundly") && !ada::sameProgram("x", {}),
+               "uninstall: only the program with exactly this name");
+        const juce::File vst = ada::pluginFolders(false)["vst3"];
+        expect(ada::mayRemoveAsAdmin(vst.getChildFile("Alfred.vst3")) && ada::mayRemoveAsAdmin(vst.getChildFile("Kilohearts")) && !ada::mayRemoveAsAdmin(vst)
+               && !ada::mayRemoveAsAdmin(vst.getChildFile("Other")) && !ada::mayRemoveAsAdmin(juce::File("/etc/x.vst3")), "uninstall: only plug-ins are deleted with administrator rights");
+    }
+
     std::printf("%s\n", failures == 0 ? "all checks passed" : "SOME CHECKS FAILED");
     return failures == 0 ? 0 : 1;
 }

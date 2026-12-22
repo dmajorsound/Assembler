@@ -588,10 +588,12 @@ juce::String MainComponent::beforeText(const ItemDef& it) const {
 }
 
 juce::String MainComponent::removeText(const ItemDef& it) const {
-    if (it.isPlugin()) return "Removes the plug-in files. Your presets stay.";
+    // (2026-12-22: Windows can ask too, see removeElevated in Runner.cpp)
+    if (it.isPlugin()) return juce::String("Removes the plug-in. Your presets stay.") + (onWindows() ? " Windows may ask for permission." : "");
     if (it.installType == "dylib" || it.installType == "dll") return "Removes the extension from your REAPER folder.";
     if (it.isFiles()) return "Takes out the files and shortcuts Assembler added. Your own stay.";
-    return onWindows() ? "Remove it in Windows Settings, Apps. Your account stays." : "Moves the app to the Trash. Your account stays.";
+    if (it.id == "kilohearts") return "Removes the installer app and its plug-ins. Your account stays.";
+    return onWindows() ? "Runs its own uninstaller. Your settings stay. Windows asks for permission." : "Moves the app to the Trash. Your account stays.";
 }
 
 // ---- the green bar (Bernd's message, or a newer Assembler) -------------------------------------------------------------------
@@ -989,7 +991,7 @@ void MainComponent::sideContent(juce::Graphics* g) {
     // ---- the words on top
     juce::String ttl, lead;
     const auto mb = [&] { return juce::jmax(1, juce::roundToInt((double)pickedBytes() / (1024.0 * 1024.0))); };
-    if (confirming) { ttl = "Remove " + juce::String(n) + (n == 1 ? " item" : " items") + " from this computer?"; lead = "Assembler saves a backup first. Your presets, projects and settings stay."; }
+    if (confirming) { ttl = "Remove " + juce::String(n) + (n == 1 ? " item" : " items") + " from this computer?"; lead = makePlan(true).backup ? "Assembler saves a backup first. Your presets, projects and settings stay." : "Your presets, projects and settings stay."; }
     else if (choosing && rm) { ttl = n ? juce::String(n) + (n == 1 ? " item" : " items") + " to uninstall" : juce::String("Pick what to remove");
                                lead = n ? "Your own settings and projects stay." : "Tick the installed items you want to remove."; }
     else if (choosing && !n && anyEligible && scope == selScope) { ttl = "Nothing picked";
@@ -1057,7 +1059,10 @@ void MainComponent::sideContent(juce::Graphics* g) {
     const int listTop = y;
 
     // ---- the block at the bottom (its height first)
-    const juce::String goodText = "Assembler removes only what it installed. A backup of your REAPER settings is saved first, in a folder you choose.";
+    const juce::String goodText = "Assembler removes only what you picked. Your presets, projects and settings stay.";
+    // Why (2026-12-22, Bernd's wish): removing always asked for a backup folder, there was no way to say no. Now the same
+    // tick as for installing is here too (one setting for both), when something from REAPER's folder is picked.
+    const bool rmBackup = choosing && rm && touchesReaper();
     const juce::String hintText = !n && choosing ? juce::String()
         : choosing ? (rm ? "Quit your DAW first. Assembler asks once more before it removes anything."
                          : "Quit your DAW first. Assembler installs one item after the other and tells you what to do.")
@@ -1071,7 +1076,7 @@ void MainComponent::sideContent(juce::Graphics* g) {
     const bool licHere = choosing && !rm && reaperHere() && (!reaperActivated() || newLicenseWaiting());
     if (licHere) bh += 10 + 34;
     if (choosing && !rm) { if (anyChips()) bh += 10 + 18 + 26; if (anyFiles()) bh += 10 + 56 + (shortcutItems().empty() ? 0 : 42); }
-    if (choosing && rm) bh += 10 + 18 + (int)para(nullptr, goodText, 12.5f, p.sub, 0, 0, (float)pw);
+    if (choosing && rm) bh += 10 + 18 + (int)para(nullptr, goodText, 12.5f, p.sub, 0, 0, (float)pw) + (rmBackup ? 8 + 28 : 0);
     const int by = juce::jmax(listTop + 60, sr.getBottom() - bh);
 
     int yy = by;
@@ -1087,6 +1092,16 @@ void MainComponent::sideContent(juce::Graphics* g) {
         }
         yy += 34;
     }
+    const auto extraRow = [&](int i, const char* id, const char* title) {
+        add({ px, yy, pw, 28 }, extra, i);
+        if (g != nullptr) {
+            paintCheckbox(*g, { (float)px, (float)yy + 4, 20, 20 }, extrasOn.count(id) && extrasOn.at(id), true, false);
+            g->setColour(p.ink);
+            g->setFont(L.sans(13.0f));
+            g->drawText(title, px + 30, yy, pw - 30, 28, juce::Justification::centredLeft, true);
+        }
+        yy += 28;
+    };
     if (choosing && !rm) {
         if (anyChips()) {
             yy += 10;
@@ -1112,18 +1127,8 @@ void MainComponent::sideContent(juce::Graphics* g) {
         }
         if (anyFiles()) {
             yy += 10;
-            const char* titles[] = { "Back up my REAPER settings first", "Keep my own shortcuts when updating" };
-            const char* ids[] = { "backup", "keepkeys" };
-            for (int i = 0; i < 2; i++) {
-                add({ px, yy, pw, 28 }, extra, i);
-                if (g != nullptr) {
-                    paintCheckbox(*g, { (float)px, (float)yy + 4, 20, 20 }, extrasOn.count(ids[i]) && extrasOn.at(ids[i]), true, false);
-                    g->setColour(p.ink);
-                    g->setFont(L.sans(13.0f));
-                    g->drawText(titles[i], px + 30, yy, pw - 30, 28, juce::Justification::centredLeft, true);
-                }
-                yy += 28;
-            }
+            extraRow(0, "backup", "Back up my REAPER settings first");
+            extraRow(1, "keepkeys", "Keep my own shortcuts when updating");
             if (!shortcutItems().empty()) {
                 yy += 8;
                 const juce::Rectangle<int> r(px, yy, pw, 34);
@@ -1145,6 +1150,7 @@ void MainComponent::sideContent(juce::Graphics* g) {
         if (g != nullptr) { g->setColour(p.sub); g->setFont(L.sans(11.5f, 700)); g->drawText("Good to know", px, yy, pw, 18, juce::Justification::centredLeft, false); }
         yy += 18;
         yy += (int)para(g, goodText, 12.5f, p.sub, (float)px, (float)yy, (float)pw);
+        if (rmBackup) { yy += 8; extraRow(0, "backup", "Back up my REAPER settings first"); }
     }
     // the action area
     yy += 10;
@@ -2397,6 +2403,14 @@ void MainComponent::showNotes() {
 
 // ---- runs --------------------------------------------------------------------------------------------------------------------
 
+bool MainComponent::touchesReaper() const {
+    for (auto i : picked()) {
+        const auto& it = snap.manifest.items[(size_t)i];
+        if (it.isFiles() || it.installType == "dylib" || it.installType == "dll") return true;
+    }
+    return false;
+}
+
 Plan MainComponent::makePlan(bool uninstall) const {
     Plan pl;
     bool reaperStuff = false;
@@ -2423,7 +2437,8 @@ Plan MainComponent::makePlan(bool uninstall) const {
         pl.items.push_back(p);
     }
     pl.uninstall = uninstall;
-    pl.backup = reaperStuff && (uninstall || (extrasOn.count("backup") && extrasOn.at("backup")));
+    // (2026-12-22, Bernd's wish: the tick counts when removing too; before, removing always made a backup)
+    pl.backup = reaperStuff && extrasOn.count("backup") && extrasOn.at("backup");
     pl.keepOwnKeys = !extrasOn.count("keepkeys") || extrasOn.at("keepkeys");
     return pl;
 }
@@ -2433,7 +2448,7 @@ void MainComponent::startRun(bool uninstall) {
     Plan pl = makePlan(uninstall);
     if (pl.items.empty()) return;
     if (pl.backup) {
-        // the student asked for a backup (or is removing things): they say where it goes (the folder used last time is
+        // the student asked for a backup: they say where it goes (the folder used last time is
         // offered first). Without "Back up my REAPER settings first" ticked there is no backup and no question.
         // (asking for the folder: 2026-12-09, version 0.1.8 beta; no question without the tick: 2026-12-14, PR #10)
         const juce::File last(settings().getValue("backup.dir", ""));

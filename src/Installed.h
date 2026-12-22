@@ -43,11 +43,24 @@ InstalledInfo detectInstalled(const ItemDef& it, const KnownTool* known);
 // Why (2026-12-22, bug): see keepKilohearts in Runner.cpp.
 juce::File kiloheartsCopy();
 
+// Windows: a program's own uninstaller, from its entry in the Apps list (see Installed.cpp)
+struct UninstallEntry {
+    juce::String keyPath;          // the entry ("HKEY_LOCAL_MACHINE\\Software\\...\\REAPER"), without a value name
+    bool wow32 = false;            // it is in the 32-bit part of the registry
+    juce::String command;          // QuietUninstallString, else UninstallString
+};
+// the entry of a known tool (appid) or of a program with this name; allUsers: the entries only an administrator can write
+UninstallEntry findUninstaller(const juce::String& appid, const juce::String& name, bool allUsers);
+bool uninstallerGone(const UninstallEntry& e);   // the entry isn't there any more
+// "REAPER" is the program called "REAPER (x64)" or "REAPER 7.86", but not "REAPER Tools"
+bool sameProgram(const juce::String& displayName, const juce::String& name);
+
 // the plug-in folders of this system: format -> folder
 std::map<juce::String, juce::File> pluginFolders(bool userLevel);
 // plug-in files whose name contains the words (spaces, dashes, case ignored); the formats found are added to "formats"
 // Pro Tools (AAX) files with those words in their name: only for removing them, never installed
 juce::Array<juce::File> aaxByName(const juce::String& hint);
+juce::File aaxFolder();
 juce::Array<juce::File> pluginsByName(const juce::String& hint, juce::StringArray* formats = nullptr);
 juce::String pluginExtension(const juce::String& format);   // "vst3" -> ".vst3", "au" -> ".component"
 

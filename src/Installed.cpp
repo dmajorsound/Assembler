@@ -165,6 +165,74 @@ static bool appsListEntry(const juce::String& name, juce::String& version, juce:
 }
 #endif
 
+// ---- Windows: a program's own uninstaller ------------------------------------------------------------------------------
+
+// Why exact (2026-12-22): finding a program may be generous, removing one may not. "Soundly" must never remove "Soundly
+// Place it".
+bool sameProgram(const juce::String& displayName, const juce::String& name) {
+    if (name.isEmpty() || !displayName.startsWithIgnoreCase(name)) return false;
+    const juce::String rest = displayName.substring(name.length()).trimStart();
+    if (rest.isEmpty() || rest.startsWithChar('(')) return true;
+    const juce::String v = rest.startsWithIgnoreCase("version ") ? rest.substring(8) : rest.startsWithIgnoreCase("v") ? rest.substring(1) : rest;
+    return displayName[name.length()] == ' ' && v.containsOnly("0123456789.") && juce::CharacterFunctions::isDigit(v[0]);
+}
+
+#if JUCE_WINDOWS
+static juce::String regText(HKEY key, const wchar_t* value) {
+    wchar_t buf[2048]; DWORD sz = sizeof(buf), type = 0;
+    if (RegQueryValueExW(key, value, nullptr, &type, (LPBYTE)buf, &sz) != ERROR_SUCCESS || (type != REG_SZ && type != REG_EXPAND_SZ)) return {};
+    return juce::String(buf, (size_t)(sz / sizeof(wchar_t))).trimCharactersAtEnd(juce::String::charToString(0)).trim();
+}
+#endif
+
+UninstallEntry findUninstaller(const juce::String& appid, const juce::String& name, bool allUsers) {
+    UninstallEntry out;
+#if JUCE_WINDOWS
+    const wchar_t* const base = L"Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall";
+    for (const bool wow32 : { false, true }) {
+        if (wow32 && !allUsers) break;   // (the student's own entries have no 32-bit part)
+        const REGSAM view = allUsers ? (wow32 ? KEY_WOW64_32KEY : KEY_WOW64_64KEY) : 0;
+        HKEY key;
+        if (RegOpenKeyExW(allUsers ? HKEY_LOCAL_MACHINE : HKEY_CURRENT_USER, base, 0, KEY_READ | view, &key) != ERROR_SUCCESS) continue;
+        wchar_t subKey[256];
+        for (DWORD n = 0; out.command.isEmpty(); n++) {
+            DWORD len = 256;
+            if (RegEnumKeyExW(key, n, subKey, &len, nullptr, nullptr, nullptr, nullptr) != ERROR_SUCCESS) break;
+            const juce::String id(subKey);
+            HKEY k2;
+            if (RegOpenKeyExW(key, subKey, 0, KEY_READ | view, &k2) != ERROR_SUCCESS) continue;
+            if (appid.isNotEmpty() ? id.equalsIgnoreCase(appid + "_is1") : sameProgram(regText(k2, L"DisplayName"), name)) {
+                out.command = regText(k2, L"QuietUninstallString");
+                if (out.command.isEmpty()) out.command = regText(k2, L"UninstallString");
+                out.keyPath = juce::String(base) + "\\" + id;
+                out.wow32 = wow32;
+            }
+            RegCloseKey(k2);
+        }
+        RegCloseKey(key);
+        if (out.command.isNotEmpty()) { out.keyPath = juce::String(allUsers ? "HKEY_LOCAL_MACHINE\\" : "HKEY_CURRENT_USER\\") + out.keyPath; return out; }
+    }
+#else
+    juce::ignoreUnused(appid, name, allUsers);
+#endif
+    return {};
+}
+
+bool uninstallerGone(const UninstallEntry& e) {
+#if JUCE_WINDOWS
+    const bool all = e.keyPath.startsWith("HKEY_LOCAL_MACHINE");
+    HKEY key;
+    const juce::String path = e.keyPath.fromFirstOccurrenceOf("\\", false, false);
+    if (RegOpenKeyExW(all ? HKEY_LOCAL_MACHINE : HKEY_CURRENT_USER, path.toWideCharPointer(), 0,
+                      KEY_READ | (all ? (e.wow32 ? KEY_WOW64_32KEY : KEY_WOW64_64KEY) : 0), &key) != ERROR_SUCCESS) return true;
+    RegCloseKey(key);
+    return false;
+#else
+    juce::ignoreUnused(e);
+    return true;
+#endif
+}
+
 juce::File kiloheartsCopy() {
     return juce::File::getSpecialLocation(juce::File::userApplicationDataDirectory).getSiblingFile("Local")
         .getChildFile("Programs/Kilohearts/Kilohearts Installer.exe");
@@ -258,18 +326,21 @@ juce::Array<juce::File> pluginsByName(const juce::String& hint, juce::StringArra
 }
 
 // Pro Tools plug-ins (AAX): Assembler never installs them, but takes them away again when a tool is uninstalled
+juce::File aaxFolder() {
+#if JUCE_WINDOWS
+    const juce::File common = juce::File::getSpecialLocation(juce::File::globalApplicationsDirectory).getSiblingFile("Common Files");
+    return juce::File(juce::SystemStats::getEnvironmentVariable("CommonProgramFiles", common.getFullPathName())).getChildFile("Avid/Audio/Plug-Ins");
+#else
+    return juce::File("/Library/Application Support/Avid/Audio/Plug-Ins");
+#endif
+}
+
 juce::Array<juce::File> aaxByName(const juce::String& hint) {
     juce::Array<juce::File> out;
     const auto norm = [](const juce::String& x) { juce::String o; for (auto c : x.toLowerCase()) if (juce::CharacterFunctions::isLetterOrDigit(c)) o += c; return o; };
     const juce::String want = norm(hint);
     if (want.isEmpty()) return out;
-#if JUCE_WINDOWS
-    const juce::File common = juce::File::getSpecialLocation(juce::File::globalApplicationsDirectory).getSiblingFile("Common Files");
-    const juce::File dir = juce::File(juce::SystemStats::getEnvironmentVariable("CommonProgramFiles", common.getFullPathName())).getChildFile("Avid/Audio/Plug-Ins");
-#else
-    const juce::File dir("/Library/Application Support/Avid/Audio/Plug-Ins");
-#endif
-    for (auto& f : dir.findChildFiles(juce::File::findFilesAndDirectories, false))
+    for (auto& f : aaxFolder().findChildFiles(juce::File::findFilesAndDirectories, false))
         if (f.hasFileExtension("aaxplugin") && norm(f.getFileNameWithoutExtension()).contains(want)) out.addIfNotAlreadyThere(f);
     return out;
 }

@@ -4,6 +4,7 @@
 #include "Reaper.h"
 #include "Util.h"
 #include <juce_cryptography/juce_cryptography.h>
+#include <algorithm>
 
 #if JUCE_WINDOWS
  #ifndef NOMINMAX
@@ -139,6 +140,7 @@ void Runner::run() {
             { std::lock_guard<std::mutex> l(mu); cur = juce::String(i + 1) + " of " + juce::String(total) + dotSep + it.item.name; }
             uninstallItem(it);
         }
+        removeElevated();
         { std::lock_guard<std::mutex> l(mu); cur.clear(); }
         running = false;
         triggerAsyncUpdate();
@@ -335,12 +337,180 @@ static juce::StringArray receiptBundles(const juce::String& pkgId) {
 }
 #endif
 
+// ---- Windows: the programs' own uninstallers --------------------------------------------------------------------------------
+// Why (2026-12-22, Bernd's wish, his photo "REAPER, Didn't work, Remove it in Windows Settings, Apps"): on Windows Assembler
+// could only remove what is in the student's own folders. Now it runs each program's own uninstaller from the Apps list
+// without a window and deletes plug-in files that need administrator rights, with one question for permission per run
+// (like the Mac's one password). Rejected: deleting program folders itself, which would leave entries and shortcuts behind.
+
+bool silentUninstall(const juce::String& command, const juce::String& kind, juce::String& exe, juce::StringArray& args) {
+    exe.clear(); args.clear();
+    const juce::String c = command.trim();
+    if (c.containsIgnoreCase("msiexec")) {
+        const juce::String guid = "{" + c.fromFirstOccurrenceOf("{", false, false).upToFirstOccurrenceOf("}", false, false) + "}";
+        if (guid.length() != 38 || !guid.containsOnly("{}-0123456789abcdefABCDEF")) return false;
+        exe = "msiexec.exe";
+        args = { "/x", guid, "/qn", "/norestart" };
+        return true;
+    }
+    if (c.startsWithChar('"')) exe = c.substring(1).upToFirstOccurrenceOf("\"", false, false);
+    else {   // (without quotes, spaces in the path: everything up to ".exe")
+        const int e = c.indexOfIgnoreCase(".exe");
+        if (e < 0) return false;
+        exe = c.substring(0, e + 4);
+    }
+    if (!exe.endsWithIgnoreCase(".exe")) return false;
+    const juce::String file = exe.replaceCharacter('\\', '/').fromLastOccurrenceOf("/", false, false);
+    if (file.startsWithIgnoreCase("unins")  && file.substring(5, 8).containsOnly("0123456789")) args = { "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART" };   // Inno Setup
+    else if (kind == "nsis") args = { "/S" };                                                                     // REAPER, Soundly
+    else return false;
+    return true;
+}
+
+bool mayRemoveAsAdmin(const juce::File& f) {
+    if (f.getFullPathName().contains("..")) return false;
+    for (auto& [fmt, dir] : pluginFolders(false)) {
+        juce::ignoreUnused(fmt);
+        if (f == dir || !f.isAChildOf(dir)) continue;
+        return f.hasFileExtension("vst3;clap;component") || (f.getFileName() == "Kilohearts" && f.getParentDirectory() == dir);
+    }
+    return f.hasFileExtension("aaxplugin") && aaxFolder().isDirectory() && f.getParentDirectory() == aaxFolder();
+}
+
+#if JUCE_WINDOWS
+// starts a second copy of Assembler with administrator rights for this job file and waits for it; false = the student said no
+static bool runSelfElevated(const juce::File& jobs, const std::function<void()>& look) {
+    const juce::String self = juce::File::getSpecialLocation(juce::File::currentExecutableFile).getFullPathName();
+    const juce::String params = "--ada-jobs \"" + jobs.getFullPathName() + "\"";
+    SHELLEXECUTEINFOW sei {};
+    sei.cbSize = sizeof(sei);
+    sei.fMask = SEE_MASK_NOCLOSEPROCESS;
+    sei.lpVerb = L"runas";
+    sei.lpFile = self.toWideCharPointer();
+    sei.lpParameters = params.toWideCharPointer();
+    sei.nShow = SW_HIDE;
+    bool refused = false;
+    if (ShellExecuteExW(&sei) && sei.hProcess != nullptr) {
+        while (WaitForSingleObject(sei.hProcess, 150) == WAIT_TIMEOUT) look();
+        CloseHandle(sei.hProcess);
+    } else refused = GetLastError() == ERROR_CANCELLED;
+    look();
+    return !refused;
+}
+
+static int runAndWait(const juce::String& exe, const juce::StringArray& args);
+static juce::File msiexec();
+
+// made with NSIS? (its mark is right after the small program at the start of the file)
+static juce::String uninstallerKind(const juce::File& f) {
+    juce::FileInputStream in(f);
+    if (!in.openedOk()) return {};
+    juce::MemoryBlock b;
+    in.readIntoMemoryBlock(b, 2 * 1024 * 1024);
+    static const char mark[] = "NullsoftInst";
+    const auto* p = static_cast<const char*>(b.getData());
+    return std::search(p, p + b.getSize(), mark, mark + sizeof(mark) - 1) != p + b.getSize() ? "nsis" : "";
+}
+
+// Runs a program's uninstaller and waits until its entry in the Apps list is gone.
+// Why not the exit code (2026-12-22): NSIS uninstallers (REAPER, Soundly) copy themselves away and return at once.
+static bool runUninstaller(const juce::String& id, const UninstallEntry& e) {
+    juce::String exe; juce::StringArray args;
+    const bool msi = e.command.containsIgnoreCase("msiexec");
+    juce::String command = e.command;
+    if (!msi) {
+        wchar_t full[2048];   // (some entries say %ProgramFiles%)
+        const DWORD n = ExpandEnvironmentStringsW(command.toWideCharPointer(), full, 2048);
+        if (n > 0 && n <= 2048) command = juce::String(full);
+        silentUninstall(command, "nsis", exe, args);   // (only for the path, to look into the file)
+        if (!juce::File::isAbsolutePath(exe) || !juce::File(exe).existsAsFile()) { logLine(id + ": its uninstaller is missing: " + command); return false; }
+    }
+    if (!silentUninstall(command, msi ? juce::String() : uninstallerKind(juce::File(exe)), exe, args)) { logLine(id + ": unknown kind of uninstaller: " + command); return false; }
+    const int rc = runAndWait(msi ? msiexec().getFullPathName() : exe, args);
+    bool gone = uninstallerGone(e);
+    for (int i = 0; i < 90 && !gone; i++) { juce::Thread::sleep(1000); gone = uninstallerGone(e); }
+    if (gone && !msi) for (int i = 0; i < 15 && juce::File(exe).existsAsFile(); i++) juce::Thread::sleep(1000);   // (the last files)
+    logLine(id + ": uninstaller ended with " + juce::String(rc) + (gone ? ", removed" : ", still in the Apps list"));
+    return gone;
+}
+
+// in the copy with administrator rights. The job file only says which program: Assembler looks up its uninstaller here again,
+// and only among the entries that need an administrator to write (nobody can slip in another program through the job file).
+void Runner::runRemovals(const juce::var& root, const std::function<void(const juce::String&)>& step) {
+    auto* list = root["remove"].getArray();
+    if (list == nullptr) return;
+    for (auto& j : *list) {
+        const juce::String id = j["id"].toString();
+        if (!plainId(id)) continue;
+        step("start " + id);
+        const UninstallEntry e = findUninstaller(j["appid"].toString(), j["name"].toString(), true);
+        bool ok = e.command.isEmpty() || runUninstaller(id, e);
+        if (auto* files = j["files"].getArray())
+            for (auto& x : *files) {
+                if (!juce::File::isAbsolutePath(x.toString())) continue;
+                const juce::File f(x.toString());
+                if (!f.exists()) continue;   // (the uninstaller took it)
+                const bool done = mayRemoveAsAdmin(f) && removeNow(f);
+                logLine(id + (done ? ": removed " : ": couldn't remove ") + f.getFullPathName());
+                ok = ok && done;
+            }
+        step((ok ? "ok " : "fail ") + id + (ok ? "" : " remove"));
+    }
+}
+
+void Runner::removeElevated() {
+    if (removals.empty()) return;
+    std::vector<PlanItem*> items;
+    juce::Array<juce::var> list;
+    for (auto& r : removals) {
+        if (stopRequested.load()) { set(r.id, ItemStatus::cancelled); continue; }
+        auto* o = new juce::DynamicObject();
+        o->setProperty("id", r.id); o->setProperty("name", r.name); o->setProperty("appid", r.appid);
+        juce::Array<juce::var> f; for (auto& x : r.files) f.add(x);
+        o->setProperty("files", f);
+        list.add(juce::var(o));
+        for (auto& it : plan.items) if (it.item.id == r.id) items.push_back(&it);
+    }
+    removals.clear();
+    if (list.isEmpty()) return;
+    const juce::File dir = workFolder(), status = dir.getChildFile("status.txt"), jobs = dir.getChildFile("jobs.json");
+    dir.createDirectory();
+    status.replaceWithText({});
+    auto* root = new juce::DynamicObject();
+    root->setProperty("status", status.getFullPathName());
+    root->setProperty("remove", list);
+    jobs.replaceWithText(juce::JSON::toString(juce::var(root)));
+    const bool refused = !runSelfElevated(jobs, [&] { readStatusFile(status, items); });
+    for (auto* it : items) {
+        const auto s = get(it->item.id);
+        if (s.phase == ItemStatus::done) { removeRecord(it->item.id); set(it->item.id, ItemStatus::done, 1.0, "Removed"); }
+        else if (s.phase != ItemStatus::failed)
+            set(it->item.id, refused ? ItemStatus::cancelled : ItemStatus::failed, 0, refused ? "Cancelled" : "Couldn't be removed (see the log)");
+    }
+}
+#else
+void Runner::runRemovals(const juce::var&, const std::function<void(const juce::String&)>&) {}
+void Runner::removeElevated() {}
+#endif
+
 void Runner::uninstallItem(PlanItem& it) {
     const juce::String id = it.item.id;
     set(id, ItemStatus::installing, 1.0);
     { std::lock_guard<std::mutex> l(mu); cur = "Removing " + it.item.name + ellipsis; }
     juce::Array<juce::File> targets;
     const Record rec = readRecord(id);
+#if JUCE_WINDOWS
+    // the program's own uninstaller comes first: it also takes out its entry in the Apps list and its shortcuts
+    if (id == "reaper" && reaperIsRunning()) { set(id, ItemStatus::failed, 1.0, "REAPER is open. Quit it, then try again."); return; }
+    Removal later;
+    later.id = id;
+    bool byItself = false;
+    if (it.isKnown) later.appid = it.known.appid;
+    else if (!it.item.isFiles() && !it.item.detectId.startsWithIgnoreCase("extension "))
+        later.name = it.item.detectId.startsWithIgnoreCase("plugin ") ? it.item.detectId.fromFirstOccurrenceOf("plugin ", false, true).trim() : it.item.detectId;
+    if (later.appid.isNotEmpty() || later.name.isNotEmpty())
+        if (const auto e = findUninstaller(later.appid, later.name, false); e.command.isNotEmpty()) byItself = runUninstaller(id, e);
+#endif
     if (it.isKnown) {
         if (it.known.plugin) {
             for (bool user : { true, false })
@@ -415,9 +585,22 @@ void Runner::uninstallItem(PlanItem& it) {
             kb.replaceWithText(mergeKeymap(kb.loadFileAsString(), {}, true, rec.kbLines, written), false, false, "\n");
         }
     }
+#if JUCE_WINDOWS
+    if (byItself) removed++;
+    // the rest needs administrator rights: collected, so that Windows asks only once (removeElevated)
+    const bool elevated = (later.appid.isNotEmpty() || later.name.isNotEmpty()) && findUninstaller(later.appid, later.name, true).command.isNotEmpty();
+    bool allowed = true;
+    for (auto& p : adminPaths) allowed = allowed && mayRemoveAsAdmin(juce::File(p));
+    if (elevated || (left > 0 && allowed)) {
+        later.files = adminPaths;
+        removals.push_back(later);
+        set(id, ItemStatus::waiting);
+        return;
+    }
+#endif
     if (left > 0) {
 #if JUCE_WINDOWS
-        set(id, ItemStatus::failed, 1.0, "Needs administrator rights. Remove it in Windows Settings, Apps.");
+        set(id, ItemStatus::failed, 1.0, "Some files couldn't be removed. Quit REAPER, then try again.");
 #else
         set(id, ItemStatus::failed, 1.0, "Some files couldn't be removed. Details are in the log.");
 #endif
@@ -592,7 +775,7 @@ void Runner::readStatusFile(const juce::File& f, const std::vector<PlanItem*>& i
         const ItemStatus now = get(id);
         if (word == "start" && now.phase == ItemStatus::waiting) {
             set(id, ItemStatus::installing, 1.0);
-            std::lock_guard<std::mutex> l(mu); cur = "Installing " + item->item.name + ellipsis;
+            std::lock_guard<std::mutex> l(mu); cur = (plan.uninstall ? "Removing " : "Installing ") + item->item.name + ellipsis;
         }
         else if (word == "ok" && now.phase != ItemStatus::done) set(id, ItemStatus::done, 1.0);
         else if (word == "fail" && now.phase != ItemStatus::failed) {
@@ -600,6 +783,7 @@ void Runner::readStatusFile(const juce::File& f, const std::vector<PlanItem*>& i
             set(id, ItemStatus::failed, 0.0, why == "mount" ? "The download couldn't be opened"
                                            : why == "missing" ? "No installer or app found in the download"
                                            : why == "unpack" ? "The zip couldn't be unpacked"
+                                           : why == "remove" ? "Couldn't be removed. Quit REAPER, then try again."
                                            : "The installer stopped with an error (see the log)");
         }
     }
@@ -870,20 +1054,7 @@ void Runner::installAll(const std::vector<PlanItem*>& items, const juce::File& d
         root->setProperty("status", status.getFullPathName());
         root->setProperty("jobs", list);
         jobs.replaceWithText(juce::JSON::toString(juce::var(root)));
-        const juce::String self = juce::File::getSpecialLocation(juce::File::currentExecutableFile).getFullPathName();
-        const juce::String params = "--ada-jobs \"" + jobs.getFullPathName() + "\"";
-        SHELLEXECUTEINFOW sei {};
-        sei.cbSize = sizeof(sei);
-        sei.fMask = SEE_MASK_NOCLOSEPROCESS;
-        sei.lpVerb = L"runas";
-        sei.lpFile = self.toWideCharPointer();
-        sei.lpParameters = params.toWideCharPointer();
-        sei.nShow = SW_HIDE;
-        if (ShellExecuteExW(&sei) && sei.hProcess != nullptr) {
-            while (WaitForSingleObject(sei.hProcess, 150) == WAIT_TIMEOUT) readStatusFile(status, items);
-            CloseHandle(sei.hProcess);
-        } else refused = GetLastError() == ERROR_CANCELLED;
-        readStatusFile(status, items);
+        refused = !runSelfElevated(jobs, [&] { readStatusFile(status, items); });
     }
     // setups without administrator rights: Assembler runs them itself
     for (auto& [it, setup] : mine) {
@@ -910,6 +1081,7 @@ int Runner::runElevatedJobs(const juce::File& jobFile) {
     // only what Assembler itself put there: the status file and setups inside the job file's folder
     if (status.getParentDirectory() != folder || folder.getFileName() != "run") return 2;
     const auto step = [&status](const juce::String& s) { status.appendText(s + "\n"); };
+    runRemovals(root, step);   // (a run either removes or installs)
     if (auto* jobs = root["jobs"].getArray())
         for (auto& j : *jobs) {
             const juce::String id = j["id"].toString();
