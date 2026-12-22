@@ -453,6 +453,17 @@ int main(int argc, char** argv) {
                && !ada::mayRemoveAsAdmin(vst.getChildFile("Other")) && !ada::mayRemoveAsAdmin(juce::File("/etc/x.vst3")), "uninstall: only plug-ins are deleted with administrator rights");
     }
 
+    // Why (2026-12-22, bug): four ReaTeam scripts have names too long for Windows and stopped Bernd's whole config package
+    {
+        const juce::String rf = "C:/Users/Laptop/AppData/Roaming/REAPER";
+        const juce::String send = "triode_Adjust selected tracks sends via send window (or fader volume if no send window)";
+        expect(ada::tooLongForWindows(rf, "Scripts/ReaTeam Scripts/Tracks Properties/" + send + "/triode_Subtract 1db from selected tracks sends via send window (or fader volume if no send window).lua")
+               && !ada::tooLongForWindows(rf, "Scripts/ReaTeam Scripts/FX/short.lua")
+               && !ada::tooLongForWindows("C:", juce::String::repeatedString("a", 200) + "/" + juce::String::repeatedString("b", 55))
+               && ada::tooLongForWindows("C:", juce::String::repeatedString("a", 200) + "/" + juce::String::repeatedString("b", 56))
+               && ada::tooLongForWindows("C:", juce::String::repeatedString("a", 246) + "/b"), "config: paths too long for Windows are found");
+    }
+
     std::printf("%s\n", failures == 0 ? "all checks passed" : "SOME CHECKS FAILED");
     return failures == 0 ? 0 : 1;
 }

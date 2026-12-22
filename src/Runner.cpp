@@ -651,7 +651,7 @@ void Runner::installFiles(PlanItem& it, const juce::File& dir) {
     next.reapackLists = rec.reapackLists;
     next.stamp = it.remote.stamp;   // files on Bernd's server: what they were when Assembler copied them
     const juce::File sub = dir.getChildFile(id);
-    juce::String problem;
+    juce::String problem, note;
     bool kbSet = false;   // (an item with a config package and a shortcut file: the lines of both are remembered)
     int k = 0;
     for (auto& f : it.item.files) {
@@ -677,6 +677,8 @@ void Runner::installFiles(PlanItem& it, const juce::File& dir) {
             if (cr.kbMerged) { if (kbSet) next.kbLines.mergeArray(cr.kbWritten); else next.kbLines = cr.kbWritten; kbSet = true; }
             if (cr.rpMerged) next.reapackLists = cr.rpWritten;
             logLine(id + ": " + juce::String(cr.taken) + " configuration files put into " + rf.getFullPathName() + (backup.isDirectory() ? " (your old ones: " + backup.getFullPathName() + ")" : ""));
+            for (auto& x : cr.leftOut) logLine(id + ": left out, the path is too long for Windows: " + x);
+            if (const int n = cr.leftOut.size(); n > 0) note = juce::String(n) + (n == 1 ? " script" : " scripts") + " left out: the name is too long for Windows";
             continue;
         }
         if (f.mode == "unzip") {
@@ -712,9 +714,10 @@ void Runner::installFiles(PlanItem& it, const juce::File& dir) {
             else problem = "reaper-kb.ini can't be written";
         }
     }
-    if (problem.isNotEmpty()) { set(id, ItemStatus::failed, 1.0, problem); return; }
+    // (2026-12-22: the reason goes into the log too; before, the log only had it in its first line)
+    if (problem.isNotEmpty()) { logLine(id + ": " + problem); set(id, ItemStatus::failed, 1.0, problem); return; }
     writeRecord(id, next);
-    set(id, ItemStatus::done, 1.0);
+    set(id, ItemStatus::done, 1.0, note);
 }
 
 // ---- REAPER extensions (.dylib / .dll): into REAPER's UserPlugins folder ---------------------------------------------

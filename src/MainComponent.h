@@ -53,6 +53,11 @@ public:
     void testChosenFile(const juce::File& f);    // as if this file was picked in the dialog
     juce::Rectangle<int> testNoteButton() const { return noteBtn; }
     bool testNoteOpen() const { return noteLayer != nullptr && noteLayer->isVisible(); }
+    juce::Point<int> testCard(const juce::String& id) const;     // the middle of an item's card
+    juce::Point<int> testTab(int i) const;       // the middle of Selected (0) .. Uninstall (3)
+    Mode testMode_() const { return mode; }
+    Scope testScope() const { return scope; }
+    juce::StringArray testPicked() const;
     juce::StringArray testDeadHits() const;      // click areas of the window that another one covers or that lie outside
     void setTestLog(bool blink, bool handled, const juce::File& saved) { blinkOn = blink; logHandled = handled; savedLog = saved; logBlinks = seriousFailures() ? 8 : 0; repaint(); }
 
@@ -106,6 +111,9 @@ private:
     juce::String removeText(const ItemDef& it) const;
     void setScope(Scope s);
     void toggleCard(int index);
+    bool showsResult() const { return mode == after || mode == finished; }   // the side panel tells how a run went
+    bool cardClickable(const ItemDef& it) const;
+    void backToList(Scope s);            // from the result of a run
     void untickEverything();                     // the "Untick all" link: nothing is picked any more
     void showCardMenu(int index);
     void openUrl(const juce::String& u) const;
