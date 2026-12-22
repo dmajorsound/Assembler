@@ -42,6 +42,18 @@ public:
     void setTestHelp(int kind, const juce::String& pasted, int state, const juce::String& error);
     void setTestLicensed(bool on) { testLicensed = on ? 1 : 0; relayout(); }
     void setTestUnlocked(const VaultValues& v, bool newLicense) { unlocked = v; unlockedOk = true; testNewLicense = newLicense; relayout(); }
+    // Why (2026-12-22, bug: no button of the "Activate REAPER" card worked): the pictures of the snapshot test looked right
+    // while every click went nowhere. The click test (tests/click_test.cpp) draws the window, then clicks like a student.
+    std::vector<std::pair<int, juce::Rectangle<int>>> testHelpButtons();   // the help card's buttons (HelpLayer's ids) where they belong
+    juce::Rectangle<int> testHelpCard() const;
+    int testHelpState() const;                   // HelpLayer::State, -1: no card on screen
+    juce::String testHelpProblem() const;
+    bool testFileAsked = false;                  // "Choose file..." was clicked (the test opens no real dialog)
+    bool testSoundlyAsked = false;               // "Open Soundly" was clicked
+    void testChosenFile(const juce::File& f);    // as if this file was picked in the dialog
+    juce::Rectangle<int> testNoteButton() const { return noteBtn; }
+    bool testNoteOpen() const { return noteLayer != nullptr && noteLayer->isVisible(); }
+    juce::StringArray testDeadHits() const;      // click areas of the window that another one covers or that lie outside
     void setTestLog(bool blink, bool handled, const juce::File& saved) { blinkOn = blink; logHandled = handled; savedLog = saved; logBlinks = seriousFailures() ? 8 : 0; repaint(); }
 
 private:
@@ -103,7 +115,7 @@ private:
     // runs
     Plan makePlan(bool uninstall) const;
     void startRun(bool uninstall);
-    void beginRun(bool uninstall, const juce::File& backupDir);
+    void beginRun(Plan pl, const juce::File& backupDir);
     void runFinished();
     int currentQueueIndex() const;
 
@@ -131,7 +143,7 @@ private:
     bool reaperActivated() const;                // REAPER's license file is there (the snapshot test can pretend)
     bool reaperHere() const;                     // REAPER is installed, so a license can be entered
     bool newLicenseWaiting() const;              // Bernd put a new license in (next school year) and Assembler has the password
-    void openSoundly() const;
+    void openSoundly();
     void unlockWithSaved();                      // opens the vault with the password saved on this computer (in the background)
     bool applyUnlockedLicense(juce::String& problem);   // writes unlocked.reaper as REAPER's license and remembers it
     VaultValues unlocked;                        // what the password opened (role, license, Soundly code)

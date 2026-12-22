@@ -165,6 +165,11 @@ static bool appsListEntry(const juce::String& name, juce::String& version, juce:
 }
 #endif
 
+juce::File kiloheartsCopy() {
+    return juce::File::getSpecialLocation(juce::File::userApplicationDataDirectory).getSiblingFile("Local")
+        .getChildFile("Programs/Kilohearts/Kilohearts Installer.exe");
+}
+
 // ---- when something was installed ---------------------------------------------------------------------------------
 
 // Why (2026-12-13, PR #1): Kilohearts, Place it, Shape it, Soundly and SWS installed without Assembler showed a grey
@@ -338,6 +343,10 @@ InstalledInfo detectInstalled(const ItemDef& it, const KnownTool* known) {
         // (2026-12-07, in version 0.1.2 beta)
         if (it.id == "kilohearts") {
             juce::Array<juce::File> got;
+#if JUCE_WINDOWS
+            // (2026-12-22: the installer app Assembler keeps counts as installed, like the app in Applications on the Mac)
+            if (kiloheartsCopy().existsAsFile()) { found = true; got.add(kiloheartsCopy()); }
+#endif
             for (bool user : { false, true })
                 for (auto& [fmt, dir] : pluginFolders(user))
                     if (dir.getChildFile("Kilohearts").isDirectory()) { found = true; got.add(dir.getChildFile("Kilohearts")); }

@@ -2,6 +2,7 @@
 #include "Reaper.h"
 #include "Util.h"
 #include <map>
+#include <set>
 
 namespace ada {
 
@@ -120,19 +121,31 @@ juce::String mergeKeymap(const juce::String& existing, const juce::String& incom
     std::map<juce::String, juce::String> newByKey;
     for (auto& l : in) newByKey[lineKey(l)] = l;
 
+    // Why the maps (2026-12-22, from Bernd's log: 17 seconds for each shortcut file on his Windows laptop): for every one of
+    // Bernd's many lines, the whole file used to be read again to find the line it replaces. Now each line's key is
+    // worked out once and looked up. The result is the same, line for line.
+    std::set<juce::String> before;
+    for (auto& l : previous) before.insert(l);
+
     // 1. lines Assembler wrote the last time and Bernd no longer has: out again
-    for (int i = out.size(); --i >= 0;)
-        if (previous.contains(out[i]) && !newByKey.count(lineKey(out[i]))) out.remove(i);
+    juce::StringArray kept;
+    std::map<juce::String, int> placeOf;   // what a line is about -> the first line about it
+    for (auto& l : out) {
+        const juce::String k = lineKey(l);
+        if (before.count(l) && !newByKey.count(k)) continue;
+        placeOf.emplace(k, kept.size());
+        kept.add(l);
+    }
+    out.swapWith(kept);
 
     // 2. Bernd's lines
     written.clear();
     for (auto& l : in) {
-        const juce::String k = lineKey(l);
-        int at = -1;
-        for (int i = 0; i < out.size(); i++) if (lineKey(out[i]) == k) { at = i; break; }
-        if (at < 0) { out.add(l); written.add(l); continue; }
+        const auto place = placeOf.emplace(lineKey(l), out.size());
+        if (place.second) { out.add(l); written.add(l); continue; }   // (nothing about it yet)
+        const int at = place.first->second;
         if (out[at] == l) { written.add(l); continue; }
-        const bool studentsOwn = !previous.contains(out[at]);
+        const bool studentsOwn = !before.count(out[at]);
         if (keepOwn && studentsOwn && l.startsWith("KEY")) continue;   // the student's own shortcut stays
         out.set(at, l);
         written.add(l);

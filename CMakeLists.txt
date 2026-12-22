@@ -58,6 +58,22 @@ target_include_directories(ada_download_test PRIVATE src)
 target_compile_definitions(ada_download_test PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 ADA_VERSION_FULL="0.0.0")
 target_link_libraries(ada_download_test PRIVATE juce::juce_core juce::juce_data_structures PUBLIC juce::juce_recommended_config_flags)
 
+# Not shipped: draws the window, then clicks its buttons where they are drawn. Runs on Linux, macOS and Windows.
+# Why (2026-12-22, bug): in 0.1.20 and 0.1.21 beta no button of the "Activate REAPER" card worked, on both systems, and
+# no test noticed, because the pictures looked right.
+juce_add_console_app(ada_click_test PRODUCT_NAME "ada_click_test")
+target_sources(ada_click_test PRIVATE tests/click_test.cpp src/MainComponent.cpp src/Look.cpp src/Manifest.cpp src/Net.cpp
+               src/Installed.cpp src/Reaper.cpp src/Runner.cpp src/SelfUpdate.cpp src/Util.cpp src/Vault.cpp)
+target_include_directories(ada_click_test PRIVATE src)
+target_compile_definitions(ada_click_test PRIVATE ${ADA_DEFS})
+if(UNIX AND NOT APPLE)
+  target_compile_definitions(ada_click_test PRIVATE JUCE_USE_XRANDR=0 JUCE_USE_XINERAMA=0 JUCE_USE_XCURSOR=0 JUCE_USE_XINPUT=0)
+endif()
+target_link_libraries(ada_click_test PRIVATE AdaData juce::juce_gui_extra juce::juce_cryptography PUBLIC juce::juce_recommended_config_flags)
+if(WIN32)
+  target_link_libraries(ada_click_test PRIVATE shell32 advapi32)
+endif()
+
 # Linux only (not shipped): pictures of the window, and the checks of the manifest, the shortcut merge and the Mac script.
 if(UNIX AND NOT APPLE)
   set(ADA_LINUX_DEFS ${ADA_DEFS} JUCE_USE_XRANDR=0 JUCE_USE_XINERAMA=0 JUCE_USE_XCURSOR=0 JUCE_USE_XINPUT=0)

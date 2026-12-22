@@ -18,6 +18,20 @@ namespace ada {
 static const juce::String dotSep = juce::String(juce::CharPointer_UTF8(" \xc2\xb7 "));
 static const juce::String ellipsis = juce::String(juce::CharPointer_UTF8(" \xe2\x80\xa6"));
 
+namespace { bool reaperIsRunning(); }   // (below, with the REAPER files)
+
+#if JUCE_WINDOWS
+// Why (2026-12-22, bug, Bernd's log "kilohearts: setup ended with 2"): the Windows file from Kilohearts is no setup, it is
+// the Kilohearts Installer app itself. Assembler ran it like a setup: it waited until the student closed the window (and
+// would have ended it after 20 minutes) and then called that an error. Now the app is kept on the computer, and Assembler
+// opens it at the end of the run (see runFinished), the same way as on the Mac. Rejected: running it with "--quiet
+// install", because the plug-ins need the student's own Kilohearts account.
+static bool keepKilohearts(const juce::File& download) {
+    const juce::File to = kiloheartsCopy();
+    return download.existsAsFile() && to.getParentDirectory().createDirectory().wasOk() && download.copyFileTo(to);
+}
+#endif
+
 juce::File workFolder() { return cacheFolder().getChildFile("run"); }
 
 juce::String downloadName(const PlanItem& it) {
@@ -155,6 +169,19 @@ void Runner::run() {
         if (it->item.isFiles() || get(it->item.id).phase == ItemStatus::cancelled) continue;
         if (stopRequested.load()) { set(it->item.id, ItemStatus::cancelled); continue; }
         if (!it->isKnown && (it->item.installType == "dylib" || it->item.installType == "dll")) installExtension(*it, dir);
+        // Why (2026-12-22, check of the whole app): REAPER's own setup won't go on while REAPER is open, it asks to close it
+        // first. Assembler says so before the setup runs. The rest goes on.
+        else if (it->item.id == "reaper" && reaperIsRunning()) {
+            logLine("reaper: not installed, REAPER is open");
+            set(it->item.id, ItemStatus::failed, 0.0, "REAPER is open. Quit it, then try again.");
+        }
+#if JUCE_WINDOWS
+        else if (it->item.id == "kilohearts" && it->item.installType == "exe") {
+            const bool ok = keepKilohearts(dir.getChildFile(downloadName(*it)));
+            logLine(ok ? "kilohearts: installer app put into " + kiloheartsCopy().getFullPathName() : juce::String("kilohearts: couldn't copy the installer app"));
+            set(it->item.id, ok ? ItemStatus::done : ItemStatus::failed, 1.0, ok ? juce::String() : "Couldn't copy it. Quit the Kilohearts Installer, then try again.");
+        }
+#endif
         else installers.push_back(it);
     }
 
@@ -240,6 +267,20 @@ bool Runner::fetchItem(PlanItem& it, const juce::File& dir) {
     { std::lock_guard<std::mutex> l(mu); stamps[id] = stamp; }
     set(id, ItemStatus::waiting, 1.0, "Downloaded");
     return true;
+}
+
+// ---- did a setup work? (Windows) ---------------------------------------------------------------------------------------
+// Why (2026-12-22, bug, Bernd's report): REAPER's silent setup ended with 1223 although REAPER was installed, and Assembler
+// said "Didn't work". 1223 is Windows' "cancelled by the user"; REAPER's setup asks Windows for administrator rights by
+// itself and handles that code, although Assembler already gave it those rights. So for REAPER and this one code the
+// computer decides: the wanted version is in the Apps list = it worked. Every other code stays an error, and so does 1223
+// when REAPER is missing or older. Rejected: calling 1223 a success, which would hide a setup that really was cancelled.
+static constexpr int kCancelledCode = 1223;
+static bool success(int rc) { return rc == 0 || rc == 3010 || rc == 1641; }   // (msi: 3010/1641 = done, restart later)
+
+bool setupWorked(const juce::String& id, int exitCode, const juce::String& wanted, const juce::String& nowInstalled) {
+    if (success(exitCode)) return true;
+    return id == "reaper" && exitCode == kCancelledCode && wanted.isNotEmpty() && nowInstalled.isNotEmpty() && !newer(wanted, nowInstalled);
 }
 
 // ---- taking things off this computer ---------------------------------------------------------------------------------------
@@ -336,6 +377,9 @@ void Runner::uninstallItem(PlanItem& it) {
                 const juce::File kh = dir.getChildFile("Kilohearts");
                 if (kh.isDirectory()) targets.addIfNotAlreadyThere(kh);
             }
+#if JUCE_WINDOWS
+    if (!it.isKnown && it.item.id == "kilohearts") targets.addIfNotAlreadyThere(kiloheartsCopy());   // (put there by keepKilohearts)
+#endif
     juce::StringArray adminPaths;
 #if JUCE_MAC
     if (!it.isKnown && !it.item.isFiles() && it.item.detectId.isNotEmpty()) {
@@ -767,8 +811,6 @@ static int runAndWait(const juce::String& exe, const juce::StringArray& args) {
     return (int)p.getExitCode();
 }
 
-static bool success(int rc) { return rc == 0 || rc == 3010 || rc == 1641; }   // (msi: 3010/1641 = done, restart later)
-
 static juce::File msiexec() { return juce::File::getSpecialLocation(juce::File::windowsSystemDirectory).getChildFile("msiexec.exe"); }
 
 // msiexec /i <file> /qn /norestart: a .msi without any window
@@ -816,6 +858,7 @@ void Runner::installAll(const std::vector<PlanItem*>& items, const juce::File& d
         juce::Array<juce::var> a;
         for (auto& s : setupArgs(*it)) a.add(s);
         o->setProperty("args", a);
+        if (!it->isKnown) { o->setProperty("version", it->remote.version); o->setProperty("detect", it->item.detectId); }
         if (dropsOldEnhance(*it)) o->setProperty("dropEnhance", true);
         if (!it->isKnown && it->item.detectId.startsWithIgnoreCase("plugin "))
             o->setProperty("noAax", it->item.detectId.fromFirstOccurrenceOf("plugin ", false, true));
@@ -883,6 +926,18 @@ int Runner::runElevatedJobs(const juce::File& jobFile) {
             if (noAax.isNotEmpty())
                 for (auto& x : aaxByName(noAax)) if (!aaxBefore.contains(x)) x.deleteRecursively();
             logLine(id + ": setup ended with " + juce::String(rc));
+            // the code alone says it failed: look at what is installed now (up to 30 seconds, in case it is still being entered)
+            bool worked = success(rc);
+            if (!worked && id == "reaper") {
+                ItemDef look; look.id = id; look.detectId = j["detect"].toString();
+                for (int i = 0; i < 30 && !worked; i++) {
+                    if (i > 0) juce::Thread::sleep(1000);
+                    const auto now = detectInstalled(look, nullptr);
+                    worked = setupWorked(id, rc, j["version"].toString(), now.present ? now.version : juce::String());
+                    if (rc != kCancelledCode) break;
+                }
+                logLine(id + (worked ? ": the wanted version is installed, so the setup worked" : ": the wanted version is not installed"));
+            }
             // Alfred 0.55 or newer: the old Enhance models (Restore, Sidon) go (only these names, only in Alfred's folder)
             if (success(rc) && (bool)j["dropEnhance"]) {
                 const juce::File d = juce::File::getSpecialLocation(juce::File::commonApplicationDataDirectory)
@@ -897,7 +952,7 @@ int Runner::runElevatedJobs(const juce::File& jobFile) {
                 }
                 if (removed == 0) logLine(id + ": no old Enhance models left (Alfred's setup removed them, or they were never there)");
             }
-            step((success(rc) ? "ok " : "fail ") + id + (success(rc) ? juce::String() : " installer"));
+            step((worked ? "ok " : "fail ") + id + (worked ? juce::String() : " installer"));
         }
     return 0;
 }
