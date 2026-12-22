@@ -114,6 +114,7 @@ private:
 
     // runs
     Plan makePlan(bool uninstall) const;
+    bool touchesReaper() const;          // something picked lives in REAPER's own folder
     void startRun(bool uninstall);
     void beginRun(Plan pl, const juce::File& backupDir);
     void runFinished();

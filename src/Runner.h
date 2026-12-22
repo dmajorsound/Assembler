@@ -65,6 +65,10 @@ private:
     void readStatusFile(const juce::File& f, const std::vector<PlanItem*>& items);
     void installAll(const std::vector<PlanItem*>& items, const juce::File& dir);
     void uninstallItem(PlanItem& it);
+    void removeElevated();           // Windows: what uninstallItem couldn't remove, with one question for permission
+    static void runRemovals(const juce::var& root, const std::function<void(const juce::String&)>& step);
+    struct Removal { juce::String id, name, appid; juce::StringArray files; };
+    std::vector<Removal> removals;   // Windows: waiting for removeElevated
     void remember(const PlanItem& it);
     Plan plan;
     std::map<juce::String, juce::String> stamps;   // url items: the stamp of the downloaded file
@@ -88,6 +92,12 @@ bool dropsOldEnhance(const PlanItem& it);
 
 // Windows: did a setup work? Its exit code, and for REAPER also what is on the computer afterwards (see Runner.cpp)
 bool setupWorked(const juce::String& id, int exitCode, const juce::String& wanted, const juce::String& nowInstalled);
+
+// Windows: how a program's own uninstaller runs without a window. The line from the Apps list -> program and arguments.
+// kind: what the uninstaller was made with (looked up in the file): "nsis" or "". false = Assembler can't do it silently.
+bool silentUninstall(const juce::String& command, const juce::String& kind, juce::String& exe, juce::StringArray& args);
+// Windows: may the copy with administrator rights delete this? Only plug-ins (and Kilohearts' folder) in the plug-in folders.
+bool mayRemoveAsAdmin(const juce::File& f);
 
 // the folder Assembler downloads into
 juce::File workFolder();

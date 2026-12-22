@@ -129,6 +129,16 @@ int main(int argc, char** argv) {
         }
         run("remove", 1160, 732, M::picking, M::rmScope, {}, {}, false, {}, { "ahh", "alfred" }, dark);
         run("confirm", 1160, 732, M::confirm, M::rmScope, {}, {}, true, {}, { "ahh", "alfred" }, dark);
+        // (2026-12-22: REAPER, shortcuts and a plug-in picked for removing: the backup tick shows)
+        {
+            Look::get().setMode(dark ? Look::dark : Look::light);
+            auto all = inst;
+            all["reaper"] = { true, "7.40", {}, {} };
+            MainComponent c(true);
+            c.setSize(1160, 732);
+            c.setTestState(s, all, M::picking, M::rmScope, {}, {}, false, {}, { "reaper", "reaperkeys", "ahh" });
+            shot(c, dir.getChildFile(juce::String("remove_backup") + (dark ? "_dark" : "_light") + ".png"), 1.0f);
+        }
         std::map<juce::String, ItemStatus> rs;
         rs["reaper"] = { ItemStatus::done, 1.0, {} };
         rs["soundly"] = { ItemStatus::installing, 1.0, {} };
