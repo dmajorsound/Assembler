@@ -684,8 +684,8 @@ void MainComponent::paintCard(juce::Graphics& g, int index, juce::Rectangle<floa
     const auto& it = snap.manifest.items[(size_t)index];
     const auto s = rowState(it);
     const bool choosing = mode == picking;
-    const bool sel = choosing && eligible(it);
-    const bool on = sel && isTicked(it);
+    const bool sel = cardClickable(it);
+    const bool on = choosing && sel && isTicked(it);
     const bool rm = scope == rmScope && choosing;
     const bool hover = hoverKind == card && hoverIndex == index && sel;
     const auto accent = rm ? p.redText : p.accent;
@@ -1010,7 +1010,7 @@ void MainComponent::sideContent(juce::Graphics* g) {
                          : runUninstall ? "Everything you picked was removed from this computer." : "Everything you picked is installed. Open your DAW and have fun."; }
 
     int y = sr.getY();
-    if (choosing) {
+    if (choosing || showsResult()) {   // (the tabs also next to a result, none of them active: see cardClickable)
         y += 14;
         const char* names[] = { "Selected", "Update all", "Install all", "Uninstall" };
         const float segW = (float)pw / 4.0f;
@@ -1023,9 +1023,9 @@ void MainComponent::sideContent(juce::Graphics* g) {
             g->reduceClipRegion(clip, {});
             for (int i = 0; i < 4; i++) {
                 const juce::Rectangle<float> seg((float)px + i * segW, (float)y, segW, 30.0f);
-                const bool act = (int)scope == i;
+                const bool act = choosing && (int)scope == i;
                 if (act) { g->setColour(i == 3 ? p.redText : p.accent); g->fillRect(seg); }
-                else if (i > 0 && (int)scope != i - 1) { g->setColour(p.line); g->fillRect(seg.getX(), seg.getY(), 1.0f, seg.getHeight()); }
+                else if (i > 0 && !(choosing && (int)scope == i - 1)) { g->setColour(p.line); g->fillRect(seg.getX(), seg.getY(), 1.0f, seg.getHeight()); }
                 g->setColour(act ? juce::Colours::white : hoverKind == scopeBtn && hoverIndex == i ? p.ink : p.sub);
                 g->setFont(L.sans(12.0f, 700));
                 g->drawText(names[i], seg, juce::Justification::centred, false);
@@ -1887,6 +1887,22 @@ int MainComponent::testHelpState() const { auto* h = static_cast<HelpLayer*>(hel
 juce::String MainComponent::testHelpProblem() const { auto* h = static_cast<HelpLayer*>(helpLayer.get()); return h != nullptr ? h->problem : juce::String(); }
 void MainComponent::testChosenFile(const juce::File& f) { if (auto* h = static_cast<HelpLayer*>(helpLayer.get())) h->fileChosen(f); }
 
+juce::Point<int> MainComponent::testCard(const juce::String& id) const {
+    for (auto& h : hits) if (h.kind == card && snap.manifest.items[(size_t)h.index].id == id) return onScreen(h).getCentre();
+    return { -1, -1 };
+}
+
+juce::Point<int> MainComponent::testTab(int i) const {
+    for (auto& h : hits) if (h.kind == scopeBtn && h.index == i) return onScreen(h).getCentre();
+    return { -1, -1 };
+}
+
+juce::StringArray MainComponent::testPicked() const {
+    juce::StringArray r;
+    for (auto i : picked()) r.add(snap.manifest.items[(size_t)i].id);
+    return r;
+}
+
 juce::StringArray MainComponent::testDeadHits() const {
     juce::StringArray bad;
     for (auto& h : hits) {
@@ -2129,7 +2145,7 @@ void MainComponent::mouseMove(const juce::MouseEvent& e) {
     const Kind k = h ? h->kind : none;
     const int i = h ? h->index : -1;
     bool clickable = h != nullptr;
-    if (k == card && !(mode == picking && eligible(snap.manifest.items[(size_t)i]))) clickable = false;
+    if (k == card && !cardClickable(snap.manifest.items[(size_t)i])) clickable = false;
     if (k == updNote && self && self->state() == SelfUpdate::upToDate) clickable = false;
     setMouseCursor(clickable ? juce::MouseCursor::PointingHandCursor : juce::MouseCursor::NormalCursor);
     if (k != hoverKind || i != hoverIndex) { hoverKind = k; hoverIndex = i; repaint(); }
@@ -2171,9 +2187,42 @@ void MainComponent::setScope(Scope s) {
     relayout();
 }
 
+// Why (2026-12-22, Bernd's wish: "ich will nicht immer auf Back to the list klicken"): after a run the tools and the tabs
+// were blocked until the student clicked "Back to the list". Now a click on a tool, or on a tab, goes back by itself. The
+// tool clicked is picked right away: for installing when something is to install, else for uninstalling. Nothing starts by
+// that, the button below (and the question before removing) still comes. Only a run that is going on stays blocked.
+bool MainComponent::cardClickable(const ItemDef& it) const {
+    if (mode == picking) return eligible(it);
+    if (!showsResult()) return false;
+    const auto s = rowState(it);
+    return (s.selectable && s.needed) || isInstalled(it);
+}
+
+void MainComponent::backToList(Scope s) {
+    // back to the list: what the user picked stays picked (what is installed now drops out by itself),
+    // what they left out stays out - also after a step that didn't work
+    // (2026-12-14, PR #6: before, back to the list and the refresh button ticked every needed item again)
+    mode = picking; runStatus.clear(); runQueue.clear(); doneKeys.clear(); rmTicked.clear();
+    scope = s; sideScrollY = 0; runUninstall = false;
+    recomputeDefaults(); relayout();
+}
+
 void MainComponent::toggleCard(int index) {
-    if (index < 0 || index >= (int)snap.manifest.items.size() || mode != picking) return;
+    if (index < 0 || index >= (int)snap.manifest.items.size()) return;
     const auto& it = snap.manifest.items[(size_t)index];
+    if (showsResult()) {
+        if (!cardClickable(it)) return;
+        // after removing something, an installed tool is most likely the next one to remove
+        const bool removing = runUninstall && isInstalled(it);
+        const auto rs = rowState(it);
+        const Scope s = !removing && rs.selectable && rs.needed ? selScope : rmScope;
+        backToList(s);
+        // picked, not toggled: a tool that didn't work is still ticked from before
+        if (s == rmScope) rmTicked[it.id] = true; else { ticked[it.id] = true; touched.insert(it.id); }
+        relayout();
+        return;
+    }
+    if (mode != picking) return;
     if (!eligible(it)) return;
     if (scope == rmScope) rmTicked[it.id] = !(rmTicked.count(it.id) && rmTicked[it.id]);
     else {
@@ -2213,10 +2262,13 @@ void MainComponent::mouseUp(const juce::MouseEvent& e) {
             break;
         case searchClear: searchBox.setText({}, true); searchBox.grabKeyboardFocus(); break;
         case card:
-            if (mode != picking) break;
+            if (mode != picking && (menu || !showsResult())) break;
             if (menu) showCardMenu(idx); else toggleCard(idx);
             break;
-        case scopeBtn: if (mode == picking) setScope((Scope)idx); break;
+        case scopeBtn:
+            if (showsResult()) backToList((Scope)idx);
+            if (mode == picking) setScope((Scope)idx);
+            break;
         case chip: {
             if (mode != picking) break;
             const juce::String f = formatsHere()[idx];
@@ -2249,14 +2301,7 @@ void MainComponent::mouseUp(const juce::MouseEvent& e) {
             } else if (mode == confirm) startRun(true);
             else if (mode == running) runner.cancel();
             else if (mode == after) { mode = finished; sideScrollY = 0; relayout(); }
-            else if (mode == finished) {
-                // back to the list: what the user picked stays picked (what is installed now drops out by itself),
-                // what they left out stays out - also after a step that didn't work
-                // (2026-12-14, PR #6: before, back to the list and the refresh button ticked every needed item again)
-                mode = picking; runStatus.clear(); runQueue.clear(); doneKeys.clear(); rmTicked.clear();
-                scope = selScope; sideScrollY = 0; runUninstall = false;
-                recomputeDefaults(); relayout();
-            }
+            else if (mode == finished) backToList(selScope);
             break;
         case untickAll: untickEverything(); break;
         case licBtn: showHelp(licenseHelp); break;

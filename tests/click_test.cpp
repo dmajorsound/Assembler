@@ -142,6 +142,40 @@ int main() {
             click(*c, c->testNoteButton().getCentre());
             check(!c->testNoteOpen(), "OK, I will closes the note" + at);
         }
+        // after a run: a click on a tool or a tab goes back to the list by itself (2026-12-22, Bernd's wish)
+        {
+            auto here = inst;
+            here["soundly"] = InstalledInfo();   // (didn't work: still to install)
+            const auto result = [&](MainComponent::Mode m, bool removed) {
+                auto c = fresh(open);
+                std::map<juce::String, ItemStatus> rs;
+                rs["reaper"] = { ItemStatus::done, 1.0, {} };
+                rs["soundly"] = { ItemStatus::failed, 1.0, {} };
+                c->setTestState(open, here, m, MainComponent::selScope, rs, { "reaper", "soundly" }, removed, {}, { "soundly" });
+                c->createComponentSnapshot(c->getLocalBounds());
+                return c;
+            };
+            for (auto m : { MainComponent::after, MainComponent::finished }) {
+                const juce::String n = m == MainComponent::after ? "after" : "finished";
+                auto c = result(m, false);
+                click(*c, c->testCard("soundly"));
+                check(c->testMode_() == MainComponent::picking && c->testScope() == MainComponent::selScope && c->testPicked() == juce::StringArray("soundly"),
+                      n + ": a click on a tool that didn't work picks it for installing" + at);
+                c = result(m, false);
+                click(*c, c->testCard("reaper"));
+                check(c->testMode_() == MainComponent::picking && c->testScope() == MainComponent::rmScope && c->testPicked() == juce::StringArray("reaper"),
+                      n + ": a click on an installed tool picks it for uninstalling" + at);
+                c = result(m, true);
+                click(*c, c->testCard("keys"));
+                check(c->testScope() == MainComponent::rmScope && c->testPicked() == juce::StringArray("keys"), n + " removing: the next tool to remove" + at);
+                c = result(m, false);
+                click(*c, c->testTab(3));
+                check(c->testMode_() == MainComponent::picking && c->testScope() == MainComponent::rmScope && c->testPicked().isEmpty(), n + ": the tab Uninstall opens the list" + at);
+            }
+            auto c = result(MainComponent::running, false);
+            click(*c, c->testCard("reaper"));
+            check(c->testMode_() == MainComponent::running, "running: a click on a tool does nothing" + at);
+        }
         // the window itself: no click area under another one, in every state
         struct St { const char* name; MainComponent::Mode m; MainComponent::Scope s; ItemStatus::Phase ph; };
         for (auto& s : { St { "pick", MainComponent::picking, MainComponent::selScope, ItemStatus::waiting }, St { "remove", MainComponent::picking, MainComponent::rmScope, ItemStatus::waiting },
