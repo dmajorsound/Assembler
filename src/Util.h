@@ -49,6 +49,9 @@ juce::String logPlace();   // the log's place as students read it
 // "~/..." -> the home folder, "%APPDATA%\..." -> the roaming application data folder
 juce::File expandPath(const juce::String& p);
 
+// where apps are on the Mac: Applications, and the student's own Applications folder
+juce::Array<juce::File> applicationFolders();
+
 // Assembler's cache folder (downloads, the last manifest)
 juce::File cacheFolder();
 

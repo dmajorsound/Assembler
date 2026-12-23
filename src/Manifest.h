@@ -68,6 +68,9 @@ struct ItemDef {
 
     bool isPlugin() const { return kind == "plugin"; }
     bool isFiles() const { return source == "files"; }
+    bool isExtensionFile() const { return installType == "dylib" || installType == "dll"; }   // one file for REAPER's UserPlugins folder
+    bool goesIntoReaper() const { return isFiles() || isExtensionFile(); }                      // lives in REAPER's own folder
+    bool isWatchedLink() const { return source == "url" && detect != "manual"; }                // Assembler watches the file behind the link
 };
 
 struct Message {

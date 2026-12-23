@@ -117,6 +117,10 @@ juce::File expandPath(const juce::String& p) {
     return juce::File(p);
 }
 
+juce::Array<juce::File> applicationFolders() {
+    return { juce::File("/Applications"), juce::File::getSpecialLocation(juce::File::userHomeDirectory).getChildFile("Applications") };
+}
+
 juce::File cacheFolder() {
 #if JUCE_MAC
     return juce::File::getSpecialLocation(juce::File::userHomeDirectory).getChildFile("Library/Caches/at.spengergasse.ada");
