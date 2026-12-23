@@ -1,6 +1,8 @@
 // See Util.h.
 #include "Util.h"
+#include <atomic>
 #include <cstring>
+#include <memory>
 #include <mutex>
 
 namespace ada {
@@ -109,12 +111,33 @@ void logLine(const juce::String& s) {
     f.appendText(juce::Time::getCurrentTime().formatted("%Y-%m-%d %H:%M:%S  ") + s + "\n");
 }
 
+void runInParallel(int count, int atOnce, const std::function<void(int)>& job) {
+    // (juce::Thread, not std::thread: on the Mac it also tidies up what the system's network calls leave behind)
+    struct Worker final : juce::Thread {
+        Worker(std::atomic<int>& next, int count, const std::function<void(int)>& job)
+            : juce::Thread("Assembler worker"), nextJob(next), jobs(count), doJob(job) { startThread(juce::Thread::Priority::normal); }
+        ~Worker() override { waitForThreadToExit(-1); }
+        void run() override { for (int i = nextJob++; i < jobs; i = nextJob++) doJob(i); }
+        std::atomic<int>& nextJob;
+        const int jobs;
+        const std::function<void(int)>& doJob;
+    };
+    std::atomic<int> next { 0 };
+    std::vector<std::unique_ptr<Worker>> workers;
+    for (int i = 0; i < juce::jmin(count, atOnce); i++) workers.push_back(std::make_unique<Worker>(next, count, job));
+    workers.clear();   // (waits for all of them)
+}
+
 juce::File expandPath(const juce::String& p) {
     if (p.startsWith("~/"))
         return juce::File::getSpecialLocation(juce::File::userHomeDirectory).getChildFile(p.substring(2));
     if (p.startsWithIgnoreCase("%APPDATA%\\"))
         return juce::File::getSpecialLocation(juce::File::userApplicationDataDirectory).getChildFile(p.substring(10).replaceCharacter('\\', juce::File::getSeparatorChar()));
     return juce::File(p);
+}
+
+juce::Array<juce::File> applicationFolders() {
+    return { juce::File("/Applications"), juce::File::getSpecialLocation(juce::File::userHomeDirectory).getChildFile("Applications") };
 }
 
 juce::File cacheFolder() {

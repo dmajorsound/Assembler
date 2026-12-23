@@ -5,6 +5,7 @@
 #include "MainComponent.h"
 #include "Look.h"
 #include <cstdio>
+#include <cstdlib>
 
 using namespace ada;
 
@@ -28,6 +29,59 @@ static void click(MainComponent& c, juce::Point<int> p) {
     c.createComponentSnapshot(c.getLocalBounds());   // (the hover colour draws the window again before the click arrives)
     t->mouseDown(e);
     t->mouseUp(e);
+}
+
+// Why (2026-12-23): only the parts of the window that changed are drawn again. So that nothing old stays on the screen, the
+// test moves the mouse over the whole window and compares: old picture + the parts drawn again = the whole window drawn new.
+struct DirtyParts final : juce::CachedComponentImage {
+    explicit DirtyParts(juce::RectangleList<int>& l) : list(l) {}
+    void paint(juce::Graphics&) override {}
+    bool invalidateAll() override { list.add(0, 0, 10000, 10000); return true; }
+    bool invalidate(const juce::Rectangle<int>& area) override { list.add(area); return true; }
+    void releaseResources() override {}
+    juce::RectangleList<int>& list;
+};
+
+// (a step of 2 of 255 is allowed: colors at the edge of a part drawn again can be rounded differently, nobody sees that)
+static bool same(const juce::Image& a, const juce::Image& b) {
+    const juce::Image::BitmapData x(a, juce::Image::BitmapData::readOnly), y(b, juce::Image::BitmapData::readOnly);
+    for (int row = 0; row < x.height; row++) {
+        const auto *p = x.getLinePointer(row), *q = y.getLinePointer(row);
+        for (int i = 0; i < x.width * x.pixelStride; i++) if (std::abs(p[i] - q[i]) > 2) return false;
+    }
+    return true;
+}
+
+static void checkHover(MainComponent& c, const juce::String& name) {
+    const float scale = 2.0f;   // (whole pixels, like on a Retina screen)
+    juce::RectangleList<int> dirty;
+    c.setCachedComponentImage(new DirtyParts(dirty));
+    const auto draw = [&](juce::Image& img, const juce::RectangleList<int>& parts) {
+        juce::Graphics g(img);
+        g.addTransform(juce::AffineTransform::scale(scale));
+        if (g.reduceClipRegion(parts)) c.paintEntireComponent(g, false);
+    };
+    const auto blank = [&] { return juce::Image(juce::Image::RGB, (int)((float)c.getWidth() * scale), (int)((float)c.getHeight() * scale), true); };
+    juce::Image screen = blank();
+    draw(screen, c.getLocalBounds());
+    int changes = 0, wrong = 0, whole = 0;
+    for (int y = 10; y < c.getHeight(); y += 20)
+        for (int x = 10; x < c.getWidth(); x += 30) {
+            dirty.clear();
+            const juce::Point<float> p((float)x, (float)y);
+            const auto now = juce::Time::getCurrentTime();
+            c.mouseMove({ juce::Desktop::getInstance().getMainMouseSource(), p, {}, juce::MouseInputSource::defaultPressure, juce::MouseInputSource::defaultOrientation,
+                          juce::MouseInputSource::defaultRotation, juce::MouseInputSource::defaultTiltX, juce::MouseInputSource::defaultTiltY, &c, &c, now, p, now, 1, false });
+            if (dirty.isEmpty()) continue;
+            changes++;
+            if (dirty.containsRectangle(c.getLocalBounds())) whole++;
+            draw(screen, dirty);
+            juce::Image fresh = blank();
+            draw(fresh, c.getLocalBounds());
+            if (!same(screen, fresh)) { wrong++; screen = fresh; }
+        }
+    check(changes > 5 && wrong == 0 && whole == 0, "hover: only the changed parts are drawn, and nothing old stays: " + name + " (" + juce::String(changes) + " changes, " + juce::String(wrong) + " wrong)");
+    c.setCachedComponentImage(nullptr);
 }
 
 static ItemDef mk(const char* id, const char* name, const char* source, const char* type) {
@@ -189,6 +243,7 @@ int main() {
             c->createComponentSnapshot(c->getLocalBounds());
             const auto dead = c->testDeadHits();
             check(dead.isEmpty(), "every click area can be reached: " + juce::String(s.name) + at + (dead.isEmpty() ? "" : ": " + dead.joinIntoString(", ")));
+            if (size.x == 1160 && s.m != MainComponent::running) checkHover(*c, s.name);   // (during a run a light moves: no two pictures are the same)
         }
     }
     std::printf("%d problem(s)\n", bad);

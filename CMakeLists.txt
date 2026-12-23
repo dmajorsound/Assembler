@@ -37,12 +37,19 @@ juce_add_binary_data(AdaData NAMESPACE AdaData HEADER_NAME AdaData.h
     resources/icons/ahh.png resources/icons/alfred.png resources/icons/binocular.png resources/icons/olaaf.png
     resources/collector_tools.json resources/manifest_builtin.json)
 
-set(ADA_SOURCES src/Main.cpp src/MainComponent.cpp src/Look.cpp src/Manifest.cpp src/Net.cpp src/Installed.cpp
-                src/Reaper.cpp src/Runner.cpp src/SelfUpdate.cpp src/Util.cpp src/Vault.cpp)
+# One list for the app and its tests (2026-12-23, Bernd's wish: tidy up the code; before, every target had its own copy)
+#   the core    what Assembler does, without a window
+#   the window  everything that is drawn and clicked
+set(ADA_CORE src/Manifest.cpp src/Newest.cpp src/Catalog.cpp src/MacChip.cpp src/Net.cpp src/Installed.cpp src/Reaper.cpp
+             src/Plan.cpp src/Runner.cpp src/RunnerFiles.cpp src/RunnerSetups.cpp src/RunnerRemove.cpp src/MacScript.cpp
+             src/WinSetup.cpp src/Util.cpp src/Vault.cpp)
+set(ADA_WINDOW src/MainComponent.cpp src/MainPaint.cpp src/MainRun.cpp src/MainTest.cpp src/SidePanel.cpp src/NoteLayer.cpp
+               src/HelpLayer.cpp src/Draw.cpp src/Look.cpp src/ItemState.cpp src/Guides.cpp src/Licenses.cpp
+               src/SupportLog.cpp src/SelfUpdate.cpp)
 set(ADA_DEFS ADA_VERSION_SHOWN="${ADA_VERSION_SHOWN}" ADA_VERSION_FULL="${PROJECT_VERSION}"
              JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_APPLICATION_NAME_STRING="Assembler"
              JUCE_APPLICATION_VERSION_STRING="${PROJECT_VERSION}" JUCE_DISPLAY_SPLASH_SCREEN=0)
-target_sources(Assembler PRIVATE ${ADA_SOURCES})
+target_sources(Assembler PRIVATE src/Main.cpp ${ADA_WINDOW} ${ADA_CORE})
 target_include_directories(Assembler PRIVATE src)
 target_compile_definitions(Assembler PRIVATE ${ADA_DEFS})
 target_link_libraries(Assembler PRIVATE AdaData juce::juce_gui_extra juce::juce_cryptography PUBLIC juce::juce_recommended_config_flags
@@ -62,8 +69,7 @@ target_link_libraries(ada_download_test PRIVATE juce::juce_core juce::juce_data_
 # Why (2026-12-22, bug): in 0.1.20 and 0.1.21 beta no button of the "Activate REAPER" card worked, on both systems, and
 # no test noticed, because the pictures looked right.
 juce_add_console_app(ada_click_test PRODUCT_NAME "ada_click_test")
-target_sources(ada_click_test PRIVATE tests/click_test.cpp src/MainComponent.cpp src/Look.cpp src/Manifest.cpp src/Net.cpp
-               src/Installed.cpp src/Reaper.cpp src/Runner.cpp src/SelfUpdate.cpp src/Util.cpp src/Vault.cpp)
+target_sources(ada_click_test PRIVATE tests/click_test.cpp ${ADA_WINDOW} ${ADA_CORE})
 target_include_directories(ada_click_test PRIVATE src)
 target_compile_definitions(ada_click_test PRIVATE ${ADA_DEFS})
 if(UNIX AND NOT APPLE)
@@ -78,15 +84,13 @@ endif()
 if(UNIX AND NOT APPLE)
   set(ADA_LINUX_DEFS ${ADA_DEFS} JUCE_USE_XRANDR=0 JUCE_USE_XINERAMA=0 JUCE_USE_XCURSOR=0 JUCE_USE_XINPUT=0)
   juce_add_console_app(ada_snapshot PRODUCT_NAME "ada_snapshot")
-  target_sources(ada_snapshot PRIVATE tests/snapshot.cpp src/MainComponent.cpp src/Look.cpp src/Manifest.cpp src/Net.cpp
-                 src/Installed.cpp src/Reaper.cpp src/Runner.cpp src/SelfUpdate.cpp src/Util.cpp src/Vault.cpp)
+  target_sources(ada_snapshot PRIVATE tests/snapshot.cpp ${ADA_WINDOW} ${ADA_CORE})
   target_include_directories(ada_snapshot PRIVATE src)
   target_compile_definitions(ada_snapshot PRIVATE ${ADA_LINUX_DEFS})
   target_link_libraries(ada_snapshot PRIVATE AdaData juce::juce_gui_extra juce::juce_cryptography PUBLIC juce::juce_recommended_config_flags)
 
   juce_add_console_app(ada_checks PRODUCT_NAME "ada_checks")
-  target_sources(ada_checks PRIVATE tests/checks.cpp src/Manifest.cpp src/Net.cpp src/Installed.cpp src/Reaper.cpp
-                 src/Runner.cpp src/Util.cpp src/Vault.cpp)
+  target_sources(ada_checks PRIVATE tests/checks.cpp ${ADA_CORE})
   target_include_directories(ada_checks PRIVATE src)
   target_compile_definitions(ada_checks PRIVATE ${ADA_LINUX_DEFS})
   target_link_libraries(ada_checks PRIVATE AdaData juce::juce_gui_basics juce::juce_cryptography PUBLIC juce::juce_recommended_config_flags)

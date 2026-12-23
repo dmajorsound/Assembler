@@ -3,14 +3,14 @@
 // shell script Assembler writes on the Mac, Assembler's settings file and its log.
 #include <juce_core/juce_core.h>
 #include <juce_data_structures/juce_data_structures.h>
+#include <functional>
 #include <vector>
 
 namespace ada {
 
-// Where Assembler's data lives: manifest.json, the icons and Bernd's own files, all in the Assembler repository on GitHub.
-// (The repository must be public: the app reads it without a login.)
-constexpr const char* kRepo = "dmajorsound/Assembler";
-// the toolkit list and the icons the admin page publishes live on the website; the GitHub copy is the fallback (and the home of older entries)
+// Where Assembler's data lives: manifest.json, the icons and Bernd's own files.
+// The toolkit list and the icons the admin page publishes live on the website; the copy in the Assembler repository on GitHub
+// is the fallback (and the home of older entries). The repository must be public: the app reads it without a login.
 // (2026-12-08, version 0.1.7 beta)
 constexpr const char* kServer = "https://dmajorsound.com/assembler/data/";
 constexpr const char* kRaw = "https://raw.githubusercontent.com/dmajorsound/Assembler/main/";
@@ -50,8 +50,15 @@ juce::String logPlace();   // the log's place as students read it
 // "~/..." -> the home folder, "%APPDATA%\..." -> the roaming application data folder
 juce::File expandPath(const juce::String& p);
 
+// where apps are on the Mac: Applications, and the student's own Applications folder
+juce::Array<juce::File> applicationFolders();
+
 // Assembler's cache folder (downloads, the last manifest)
 juce::File cacheFolder();
+
+// does job(0) .. job(count - 1), several at the same time, and comes back when all are done. For waiting on the network:
+// the jobs run on other threads.
+void runInParallel(int count, int atOnce, const std::function<void(int)>& job);
 
 // "Mon, 05 May 2025 13:52:29 GMT" (an HTTP date, as in Last-Modified) as a time; juce::Time() when it can't be read
 juce::Time httpDate(const juce::String& s);

@@ -335,4 +335,21 @@ ConfigResult applyConfigZip(const juce::File& zipFile, const juce::File& rf, con
     return r;
 }
 
+// ---- is REAPER open? ---------------------------------------------------------------------------------------------------
+
+bool reaperIsRunning() {
+    juce::ChildProcess pr;
+#if JUCE_MAC
+    if (!pr.start(juce::StringArray { "/usr/bin/pgrep", "-x", "REAPER" })) return false;
+    pr.readAllProcessOutput(); pr.waitForProcessToFinish(5000);
+    return pr.getExitCode() == 0;
+#elif JUCE_WINDOWS
+    if (!pr.start(juce::StringArray { "tasklist", "/FI", "IMAGENAME eq reaper.exe", "/NH" })) return false;
+    const auto out = pr.readAllProcessOutput(); pr.waitForProcessToFinish(5000);
+    return out.containsIgnoreCase("reaper.exe");
+#else
+    return false;
+#endif
+}
+
 } // namespace ada

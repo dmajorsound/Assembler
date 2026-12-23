@@ -4,6 +4,8 @@
 //   a pasted link      Assembler asks the server about the file behind the link (or takes the version Bernd typed)
 //   a GitHub release   the newest release and its installer for this system
 //   Bernd's own files  the revision number in the manifest
+// Three files (2026-12-23, Bernd's wish: tidy up the code): Manifest.cpp reads and checks the lists, Newest.cpp finds out what is
+// newest, Catalog.cpp loads it all.
 // Loads in the background; the window is told (onChange, on the message thread) whenever something arrived.
 #include "Reaper.h"
 #include "Vault.h"
@@ -26,7 +28,7 @@ struct FileDef {
 // Ahh!, Alfred, Binocular and OLAAF exactly like Collector does - only the picked plug-in formats, the right package.
 struct KnownTool {
     juce::String repo;                    // GitHub repository name, e.g. "Ahhh"
-    juce::String pkg, uninstall;          // macOS: the installer and uninstaller packages inside the tool's .dmg
+    juce::String pkg;                     // macOS: the installer package inside the tool's .dmg
     juce::String receipt;                 // macOS: package id; plug-ins add ".vst3" / ".au" / ".clap"
     juce::String bundle;                  // plug-ins: the file name without extension (Ahh -> Ahh.vst3)
     juce::String file;                    // other tools: the file that shows it is installed
@@ -40,9 +42,8 @@ struct KnownTool {
 
 struct ItemDef {
     juce::String id, name, what, group, kind, iconPath, manual;
-    bool visible = true, preselect = true;
+    bool visible = true;
     bool here = true;                     // offered on this system
-    juce::StringArray formats;            // plug-ins: the formats it offers ("vst3", "au", "clap")
 
     juce::String source;                  // url | github | files
     juce::String detect;                  // url: auto (Assembler watches the link) | manual (Bernd types the version)
@@ -69,6 +70,16 @@ struct ItemDef {
 
     bool isPlugin() const { return kind == "plugin"; }
     bool isFiles() const { return source == "files"; }
+    bool isExtensionFile() const { return installType == "dylib" || installType == "dll"; }   // one file for REAPER's UserPlugins folder
+    bool goesIntoReaper() const { return isFiles() || isExtensionFile(); }                      // lives in REAPER's own folder
+    // detectId can be a hint: "plugin Place it" (plug-in files with that name), "extension reaper_sws" (files in UserPlugins)
+    juce::String pluginHint() const { return hint("plugin "); }
+    juce::String extensionHint() const { return hint("extension "); }
+    bool detectsPackage() const { return detectId.containsChar('.') && !detectId.endsWithIgnoreCase(".app") && !detectId.containsChar(' '); }   // (macOS: a package id, not an app's name)
+    bool isWatchedLink() const { return source == "url" && detect != "manual"; }                // Assembler watches the file behind the link
+
+private:
+    juce::String hint(const char* word) const { return detectId.startsWithIgnoreCase(word) ? detectId.fromFirstOccurrenceOf(word, false, true).trim() : juce::String(); }
 };
 
 struct Message {
@@ -78,7 +89,6 @@ struct Message {
 
 struct Manifest {
     int revision = 0;
-    juce::String updated;
     Message message;
     // this school year's REAPER license and Soundly codes, locked per group (see Vault.h; admin page tab "Licenses")
     // Rationale (2026-12-21, request): first planned as a readable "soundlyCode"; Bernd then wanted the REAPER license and
@@ -112,7 +122,6 @@ public:
         std::map<juce::String, KnownTool> known;   // by repository name
         std::map<juce::String, Remote> remote;     // by item id
         std::map<juce::String, juce::Image> icons;
-        bool fromNetwork = false;         // false: GitHub didn't answer, an older copy is shown
         bool loading = true;
         juce::String problem;             // a sentence for the user when GitHub can't be reached
         const ItemDef* item(const juce::String& id) const;
@@ -129,8 +138,6 @@ public:
     static void parseVersions(const juce::String& json, std::map<juce::String, Newest>& out);
     // the installer among a GitHub release's files for this system
     static bool assetFits(const juce::String& url, const ItemDef& it, bool known);
-    // a Mac program file's header: 1 runs on the Apple chip, 0 Intel only, -1 unknown
-    static int machoChip(const void* data, size_t size);
     // a package in a ReaPack package list (index.xml): newest stable version, its file for one system, when it went online
     // (wanted: one exact version, the one Bernd holds it at; empty = the newest stable one)
     static bool readReaPackIndex(const juce::String& xml, const juce::String& package, const juce::String& platform,
@@ -139,8 +146,9 @@ public:
 private:
     void run() override;
     void handleAsyncUpdate() override;
-    Remote fetch(const ItemDef& it, const std::map<juce::String, KnownTool>& known);
-    std::map<juce::String, Newest> newest;                 // by repository name (lower case); only touched by the loading thread
+    Remote fetch(const ItemDef& it, const std::map<juce::String, KnownTool>& known) const;   // (Newest.cpp)
+    void loadIcon(const ItemDef& it);
+    std::map<juce::String, Newest> newest;                 // by repository name (lower case); written by run(), then only read
     mutable std::mutex mu;
     Snapshot s;
 };

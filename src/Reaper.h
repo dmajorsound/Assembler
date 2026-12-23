@@ -92,4 +92,7 @@ ConfigResult applyConfigZip(const juce::File& zipFile, const juce::File& rf, con
                             bool keepOwnKeys, const juce::StringArray& previousKb, const juce::StringArray& previousRp = {},
                             const juce::StringArray& rpFromAdmin = {});
 
+// is REAPER open right now? (Its settings and its own setup have to wait then.)
+bool reaperIsRunning();
+
 } // namespace ada

@@ -6,12 +6,10 @@ namespace ada {
 
 static juce::String userAgent() { return "User-Agent: Assembler/" ADA_VERSION_FULL " (HTL Spengergasse)\r\n"; }
 
-static bool allowed(const juce::String& url) { return httpsUrl(url); }
-
 bool httpGetData(const juce::String& url, juce::MemoryBlock& data, int& status, int timeoutMs, const Cancelled& cancelled, int maxBytes) {
     status = 0;
     data.reset();
-    if (!allowed(url)) return false;
+    if (!httpsUrl(url)) return false;
     const bool api = url.startsWith("https://api.github.com/");
     juce::WebInputStream in(juce::URL(url), false);
     in.withExtraHeaders((api ? juce::String("Accept: application/vnd.github+json\r\n") : juce::String("Cache-Control: no-cache\r\n")) + userAgent())
@@ -64,7 +62,7 @@ juce::String stampFrom(const juce::StringPairArray& headers, juce::int64 size) {
 
 Probe probe(const juce::String& url, int timeoutMs, const Cancelled& cancelled) {
     Probe p;
-    if (!allowed(url)) { p.error = "not a usable link"; return p; }
+    if (!httpsUrl(url)) { p.error = "not a usable link"; return p; }
     // HEAD: the headers only. Some servers don't answer HEAD - then a GET that is closed right after the headers.
     for (int attempt = 0; attempt < 2; attempt++) {
         if (cancelled && cancelled()) { p.error = "cancelled"; return p; }
@@ -91,7 +89,7 @@ bool download(const juce::String& url, const juce::File& target, const std::func
               const Cancelled& cancelled, juce::String& error, juce::String* stamp) {
     const juce::File part = target.getSiblingFile(target.getFileName() + ".part");
     error = "no connection";
-    if (!allowed(url)) { error = "not a usable link"; return false; }
+    if (!httpsUrl(url)) { error = "not a usable link"; return false; }
     if (!target.getParentDirectory().createDirectory()) { error = "the folder can't be written"; return false; }
     part.deleteFile();
     juce::int64 total = -1, done = 0;

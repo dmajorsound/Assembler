@@ -22,10 +22,11 @@ Record readRecord(const juce::String& id) {
     r.version = v["version"].toString();
     r.stamp = v["stamp"].toString();
     r.rev = (int)v["rev"];
-    if (auto* a = v["files"].getArray()) for (auto& x : *a) r.files.add(x.toString());
-    if (auto* a = v["kb"].getArray()) for (auto& x : *a) r.kbLines.add(x.toString());
-    if (auto* a = v["configs"].getArray()) for (auto& x : *a) r.configs.add(x.toString());
-    if (auto* a = v["rp"].getArray()) for (auto& x : *a) r.reapackLists.add(x.toString());
+    const auto read = [&v](const char* key, juce::StringArray& list) { if (auto* a = v[key].getArray()) for (auto& x : *a) list.add(x.toString()); };
+    read("files", r.files);
+    read("kb", r.kbLines);
+    read("configs", r.configs);
+    read("rp", r.reapackLists);
     return r;
 }
 
@@ -34,15 +35,11 @@ void writeRecord(const juce::String& id, const Record& r) {
     o->setProperty("version", r.version);
     o->setProperty("stamp", r.stamp);
     o->setProperty("rev", r.rev);
-    juce::Array<juce::var> f, k, c, rp;
-    for (auto& x : r.files) f.add(x);
-    for (auto& x : r.kbLines) k.add(x);
-    for (auto& x : r.configs) c.add(x);
-    for (auto& x : r.reapackLists) rp.add(x);
-    o->setProperty("files", f);
-    o->setProperty("kb", k);
-    o->setProperty("configs", c);
-    o->setProperty("rp", rp);
+    const auto write = [o](const char* key, const juce::StringArray& list) { juce::Array<juce::var> a; for (auto& x : list) a.add(x); o->setProperty(key, a); };
+    write("files", r.files);
+    write("kb", r.kbLines);
+    write("configs", r.configs);
+    write("rp", r.reapackLists);
     o->setProperty("when", juce::Time::getCurrentTime().toISO8601(true));
     settings().setValue("rec." + id, juce::JSON::toString(juce::var(o), true));
     settings().saveIfNeeded();
@@ -59,14 +56,20 @@ juce::String pluginExtension(const juce::String& format) {
     return {};
 }
 
+#if JUCE_WINDOWS
+// C:\Program Files\Common Files
+static juce::File commonFiles() {
+    const juce::File usual = juce::File::getSpecialLocation(juce::File::globalApplicationsDirectory).getSiblingFile("Common Files");
+    return juce::File(juce::SystemStats::getEnvironmentVariable("CommonProgramFiles", usual.getFullPathName()));
+}
+#endif
+
 std::map<juce::String, juce::File> pluginFolders(bool userLevel) {
     std::map<juce::String, juce::File> m;
 #if JUCE_WINDOWS
     juce::ignoreUnused(userLevel);
-    const juce::File common = juce::File::getSpecialLocation(juce::File::globalApplicationsDirectory).getSiblingFile("Common Files");
-    juce::File cf = juce::File(juce::SystemStats::getEnvironmentVariable("CommonProgramFiles", common.getFullPathName()));
-    m["vst3"] = cf.getChildFile("VST3");
-    m["clap"] = cf.getChildFile("CLAP");
+    m["vst3"] = commonFiles().getChildFile("VST3");
+    m["clap"] = commonFiles().getChildFile("CLAP");
 #else
     const juce::File base = userLevel ? juce::File::getSpecialLocation(juce::File::userHomeDirectory).getChildFile("Library/Audio/Plug-Ins")
                                       : juce::File("/Library/Audio/Plug-Ins");
@@ -97,7 +100,7 @@ static juce::String receiptVersion(const juce::String& id, bool* known = nullptr
 // an app in /Applications or ~/Applications and its version (CFBundleShortVersionString)
 static bool appVersion(juce::String name, juce::String& version, juce::File* where = nullptr) {
     if (!name.endsWithIgnoreCase(".app")) name << ".app";
-    for (auto base : { juce::File("/Applications"), juce::File::getSpecialLocation(juce::File::userHomeDirectory).getChildFile("Applications") }) {
+    for (auto& base : applicationFolders()) {
         const juce::File app = base.getChildFile(name);
         if (!app.isDirectory()) continue;
         if (where != nullptr) *where = app;
@@ -117,6 +120,13 @@ static bool appVersion(juce::String name, juce::String& version, juce::File* whe
 // ---- Windows: the Apps list -------------------------------------------------------------------------------------------
 
 #if JUCE_WINDOWS
+// a text in a registry key, "" when it isn't there
+static juce::String regText(HKEY key, const wchar_t* value) {
+    wchar_t buf[2048]; DWORD sz = sizeof(buf), type = 0;
+    if (RegQueryValueExW(key, value, nullptr, &type, (LPBYTE)buf, &sz) != ERROR_SUCCESS || (type != REG_SZ && type != REG_EXPAND_SZ)) return {};
+    return juce::String(buf, (size_t)(sz / sizeof(wchar_t))).trimCharactersAtEnd(juce::String::charToString(0)).trim();
+}
+
 // DisplayVersion of an Inno Setup uninstall entry
 static juce::String innoVersion(const juce::String& appid, bool admin) {
     const juce::String key = "\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\" + appid + "_is1\\DisplayVersion";
@@ -125,8 +135,8 @@ static juce::String innoVersion(const juce::String& appid, bool admin) {
     return v;
 }
 
-// the entry in "Apps" whose name starts with the given text: its version ("" when there is none)
-static bool appsListEntry(const juce::String& name, juce::String& version, juce::Time* installed = nullptr) {
+// the entry in "Apps" whose name starts with the given text: its version and the day it was installed; false when there is none
+static bool appsListEntry(const juce::String& name, juce::String& version, juce::Time& installed) {
     const HKEY roots[] = { HKEY_LOCAL_MACHINE, HKEY_LOCAL_MACHINE, HKEY_CURRENT_USER };
     const REGSAM views[] = { KEY_WOW64_64KEY, KEY_WOW64_32KEY, 0 };
     for (int i = 0; i < 3; i++) {
@@ -138,21 +148,12 @@ static bool appsListEntry(const juce::String& name, juce::String& version, juce:
             if (RegEnumKeyExW(key, n, sub, &len, nullptr, nullptr, nullptr, nullptr) != ERROR_SUCCESS) break;
             HKEY k2;
             if (RegOpenKeyExW(key, sub, 0, KEY_READ | views[i], &k2) != ERROR_SUCCESS) continue;
-            wchar_t buf[512]; DWORD sz = sizeof(buf), type = 0;
-            juce::String display;
-            if (RegQueryValueExW(k2, L"DisplayName", nullptr, &type, (LPBYTE)buf, &sz) == ERROR_SUCCESS && type == REG_SZ)
-                display = juce::String(buf, (size_t)(sz / sizeof(wchar_t))).trimCharactersAtEnd(juce::String::charToString(0));
-            if (display.startsWithIgnoreCase(name)) {
-                sz = sizeof(buf);
-                if (RegQueryValueExW(k2, L"DisplayVersion", nullptr, &type, (LPBYTE)buf, &sz) == ERROR_SUCCESS && type == REG_SZ)
-                    version = juce::String(buf, (size_t)(sz / sizeof(wchar_t))).trimCharactersAtEnd(juce::String::charToString(0)).trim();
+            if (regText(k2, L"DisplayName").startsWithIgnoreCase(name)) {
+                version = regText(k2, L"DisplayVersion");
                 // InstallDate "20261210": the end of that day (it says the day only)
-                sz = sizeof(buf);
-                if (installed != nullptr && RegQueryValueExW(k2, L"InstallDate", nullptr, &type, (LPBYTE)buf, &sz) == ERROR_SUCCESS && type == REG_SZ) {
-                    const juce::String d = juce::String(buf, (size_t)(sz / sizeof(wchar_t))).trimCharactersAtEnd(juce::String::charToString(0)).trim();
-                    if (d.length() == 8 && d.containsOnly("0123456789"))
-                        *installed = juce::Time(d.substring(0, 4).getIntValue(), d.substring(4, 6).getIntValue() - 1, d.substring(6, 8).getIntValue(), 23, 59, 59, 0, true);
-                }
+                const juce::String d = regText(k2, L"InstallDate");
+                if (d.length() == 8 && d.containsOnly("0123456789"))
+                    installed = juce::Time(d.substring(0, 4).getIntValue(), d.substring(4, 6).getIntValue() - 1, d.substring(6, 8).getIntValue(), 23, 59, 59, 0, true);
                 RegCloseKey(k2);
                 RegCloseKey(key);
                 return true;
@@ -176,14 +177,6 @@ bool sameProgram(const juce::String& displayName, const juce::String& name) {
     const juce::String v = rest.startsWithIgnoreCase("version ") ? rest.substring(8) : rest.startsWithIgnoreCase("v") ? rest.substring(1) : rest;
     return displayName[name.length()] == ' ' && v.containsOnly("0123456789.") && juce::CharacterFunctions::isDigit(v[0]);
 }
-
-#if JUCE_WINDOWS
-static juce::String regText(HKEY key, const wchar_t* value) {
-    wchar_t buf[2048]; DWORD sz = sizeof(buf), type = 0;
-    if (RegQueryValueExW(key, value, nullptr, &type, (LPBYTE)buf, &sz) != ERROR_SUCCESS || (type != REG_SZ && type != REG_EXPAND_SZ)) return {};
-    return juce::String(buf, (size_t)(sz / sizeof(wchar_t))).trimCharactersAtEnd(juce::String::charToString(0)).trim();
-}
-#endif
 
 UninstallEntry findUninstaller(const juce::String& appid, const juce::String& name, bool allUsers) {
     UninstallEntry out;
@@ -307,18 +300,24 @@ static InstalledInfo detectKnown(const KnownTool& o) {
     return r;
 }
 
+// "Place-It 2" -> "placeit2": names of files and tools are compared without spaces, dashes and case
+static juce::String lettersOnly(const juce::String& s) {
+    juce::String o;
+    for (auto c : s.toLowerCase()) if (juce::CharacterFunctions::isLetterOrDigit(c)) o += c;
+    return o;
+}
+
 // (2026-12-07, version 0.1.1 beta: Place it and Shape it are found by the name of their plug-ins)
 // A plug-in of another vendor: the hint "plugin Place it" matches any plug-in file in the usual folders whose name contains
 // those words (spaces, dashes and case ignored). Used for items without a known file name.
 juce::Array<juce::File> pluginsByName(const juce::String& hint, juce::StringArray* formats) {
     juce::Array<juce::File> out;
-    const auto norm = [](const juce::String& x) { juce::String o; for (auto c : x.toLowerCase()) if (juce::CharacterFunctions::isLetterOrDigit(c)) o += c; return o; };
-    const juce::String want = norm(hint);
+    const juce::String want = lettersOnly(hint);
     if (want.isEmpty()) return out;
     for (bool user : { false, true })
         for (auto& [fmt, dir] : pluginFolders(user))
             for (auto& f : dir.findChildFiles(juce::File::findFilesAndDirectories, false))
-                if (f.getFileExtension().equalsIgnoreCase(pluginExtension(fmt)) && norm(f.getFileNameWithoutExtension()).contains(want)) {
+                if (f.getFileExtension().equalsIgnoreCase(pluginExtension(fmt)) && lettersOnly(f.getFileNameWithoutExtension()).contains(want)) {
                     out.addIfNotAlreadyThere(f);
                     if (formats != nullptr) formats->addIfNotAlreadyThere(fmt);
                 }
@@ -328,8 +327,7 @@ juce::Array<juce::File> pluginsByName(const juce::String& hint, juce::StringArra
 // Pro Tools plug-ins (AAX): Assembler never installs them, but takes them away again when a tool is uninstalled
 juce::File aaxFolder() {
 #if JUCE_WINDOWS
-    const juce::File common = juce::File::getSpecialLocation(juce::File::globalApplicationsDirectory).getSiblingFile("Common Files");
-    return juce::File(juce::SystemStats::getEnvironmentVariable("CommonProgramFiles", common.getFullPathName())).getChildFile("Avid/Audio/Plug-Ins");
+    return commonFiles().getChildFile("Avid/Audio/Plug-Ins");
 #else
     return juce::File("/Library/Application Support/Avid/Audio/Plug-Ins");
 #endif
@@ -337,95 +335,95 @@ juce::File aaxFolder() {
 
 juce::Array<juce::File> aaxByName(const juce::String& hint) {
     juce::Array<juce::File> out;
-    const auto norm = [](const juce::String& x) { juce::String o; for (auto c : x.toLowerCase()) if (juce::CharacterFunctions::isLetterOrDigit(c)) o += c; return o; };
-    const juce::String want = norm(hint);
+    const juce::String want = lettersOnly(hint);
     if (want.isEmpty()) return out;
     for (auto& f : aaxFolder().findChildFiles(juce::File::findFilesAndDirectories, false))
-        if (f.hasFileExtension("aaxplugin") && norm(f.getFileNameWithoutExtension()).contains(want)) out.addIfNotAlreadyThere(f);
+        if (f.hasFileExtension("aaxplugin") && lettersOnly(f.getFileNameWithoutExtension()).contains(want)) out.addIfNotAlreadyThere(f);
     return out;
+}
+
+juce::Array<juce::File> extensionsByName(const juce::String& prefix) {
+    juce::Array<juce::File> out;
+    if (prefix.isEmpty()) return out;
+    for (auto& f : reaperFolder().getChildFile("UserPlugins").findChildFiles(juce::File::findFiles, false, prefix + "*"))
+        if (f.hasFileExtension("dylib;dll")) out.add(f);
+    return out;
+}
+
+juce::Array<juce::File> kiloheartsFolders() {
+    juce::Array<juce::File> out;
+    for (bool user : { false, true })
+        for (auto& [fmt, dir] : pluginFolders(user))
+            if (const auto f = dir.getChildFile("Kilohearts"); f.isDirectory()) out.addIfNotAlreadyThere(f);
+    return out;
+}
+
+// ---- what is here: one function for each way to look -----------------------------------------------------------------------
+
+static bool allThere(const juce::StringArray& files) {
+    for (auto& f : files) if (!juce::File(f).exists()) return false;
+    return !files.isEmpty();
+}
+
+// Bernd's files: there when Assembler copied them and they are still in place (a configuration package
+// goes into REAPER's own files, so the record of it is enough - also one written by Assembler 0.1.10 and older)
+// (2026-12-13, PR #1, bug: the config package showed "Not installed" after it was installed)
+static void detectFiles(const ItemDef& it, InstalledInfo& r) {
+    const bool config = !r.record.configs.isEmpty()
+                     || std::any_of(it.files.begin(), it.files.end(), [](const FileDef& f) { return f.name.endsWithIgnoreCase(".ReaperConfigZip"); });
+    r.present = r.record.exists && (allThere(r.record.files) || (config && r.record.files.isEmpty()));
+    if (r.present) r.version = "r" + juce::String(r.record.rev);
+}
+
+// found by its files on the computer: the version is only known when Assembler installed it
+static void foundFiles(const juce::Array<juce::File>& files, InstalledInfo& r) {
+    r.present = !files.isEmpty();
+    if (!r.present) return;
+    r.since = earliestInstall(files);
+    r.version = r.record.version;
+}
+
+// an app or a package, by the computer's own list; true when it was found
+static bool detectApp(const ItemDef& it, InstalledInfo& r) {
+#if JUCE_MAC
+    if (it.detectsPackage()) r.version = receiptVersion(it.detectId, &r.present);
+    juce::File app;
+    if (!r.present && appVersion(it.detectId, r.version, &app)) { r.present = true; r.since = installTime(app); }
+#elif JUCE_WINDOWS
+    r.present = appsListEntry(it.detectId, r.version, r.since);
+#else
+    juce::ignoreUnused(it);
+#endif
+    if (r.present && r.version.isEmpty()) r.version = r.record.version;
+    return r.present;
 }
 
 InstalledInfo detectInstalled(const ItemDef& it, const KnownTool* known) {
     InstalledInfo r;
+    if (known != nullptr) r = detectKnown(*known);
     r.record = readRecord(it.id);
-    if (known != nullptr) {
-        r = detectKnown(*known);
-        r.record = readRecord(it.id);
-        return r;
-    }
-    if (it.isFiles()) {
-        // Bernd's files: there when Assembler copied them and they are still in place (a configuration package
-        // goes into REAPER's own files, so the record of it is enough - also one written by Assembler 0.1.10 and older)
-        // (2026-12-13, PR #1, bug: the config package showed "Not installed" after it was installed)
-        bool config = !r.record.configs.isEmpty();
-        for (auto& f : it.files) config = config || f.name.endsWithIgnoreCase(".ReaperConfigZip");
-        bool all = r.record.exists && (!r.record.files.isEmpty() || config);
-        for (auto& f : r.record.files) all = all && juce::File(f).exists();
-        r.present = all;
-        r.version = all ? "r" + juce::String(r.record.rev) : juce::String();
-        return r;
-    }
-    if (it.installType == "dylib" || it.installType == "dll") {
+    if (known != nullptr) return r;
+    if (it.isFiles()) { detectFiles(it, r); return r; }
+    if (it.isExtensionFile()) {
         // a REAPER extension: the file in UserPlugins
-        bool all = r.record.exists && !r.record.files.isEmpty();
-        for (auto& f : r.record.files) all = all && juce::File(f).exists();
-        r.present = all;
-        r.version = all ? r.record.version : juce::String();
-        if (all || it.detectId.isEmpty()) return r;
+        r.present = r.record.exists && allThere(r.record.files);
+        if (r.present) r.version = r.record.version;
+        if (r.present || it.detectId.isEmpty()) return r;
     }
-    if (it.detectId.startsWithIgnoreCase("extension ")) {
-        // a REAPER extension that someone else's installer put into UserPlugins (like SWS): a file that starts with the given name
-        const juce::String prefix = it.detectId.fromFirstOccurrenceOf("extension ", false, true).trim();
-        bool found = false;
-        juce::Array<juce::File> got;
-        if (prefix.isNotEmpty())
-            for (auto& f : reaperFolder().getChildFile("UserPlugins").findChildFiles(juce::File::findFiles, false, prefix + "*"))
-                if (f.hasFileExtension("dylib;dll")) { found = true; got.add(f); }
-        r.present = found;
-        if (found) r.since = earliestInstall(got);
-        r.version = found ? (r.record.exists ? r.record.version : juce::String()) : juce::String();
-        return r;
-    }
-    if (it.detectId.startsWithIgnoreCase("plugin ")) {
-        const auto files = pluginsByName(it.detectId.fromFirstOccurrenceOf("plugin ", false, true), &r.formats);
-        const bool found = !files.isEmpty();
-        r.present = found;
-        if (found) r.since = earliestInstall(files);
-        r.version = found ? (r.record.exists ? r.record.version : juce::String()) : juce::String();
-        return r;
-    }
+    // a REAPER extension that someone else's installer put into UserPlugins (like SWS): a file that starts with the given name
+    if (const auto prefix = it.extensionHint(); prefix.isNotEmpty()) { foundFiles(extensionsByName(prefix), r); return r; }
+    if (const auto name = it.pluginHint(); name.isNotEmpty()) { foundFiles(pluginsByName(name, &r.formats), r); return r; }
     if (it.detectId.isNotEmpty()) {
-        juce::String v;
-        bool found = false;
-#if JUCE_MAC
-        const bool looksLikeId = it.detectId.containsChar('.') && !it.detectId.endsWithIgnoreCase(".app") && !it.detectId.containsChar(' ');
-        if (looksLikeId) { v = receiptVersion(it.detectId, &found); }
-        juce::File app;
-        if (!found) { found = appVersion(it.detectId, v, &app); if (found) r.since = installTime(app); }
-#elif JUCE_WINDOWS
-        found = appsListEntry(it.detectId, v, &r.since);
-#endif
-        if (found) {
-            r.present = true;
-            r.version = v.isNotEmpty() ? v : (r.record.exists ? r.record.version : juce::String());
-            return r;
-        }
+        // the hint is the computer's own answer: not found means not installed (even if Assembler installed it once)
+        if (detectApp(it, r) || it.id != "kilohearts") return r;
         // the Kilohearts Installer may be deleted after use: its plug-in folder then shows that Kilohearts is installed
         // (2026-12-07, in version 0.1.2 beta)
-        if (it.id == "kilohearts") {
-            juce::Array<juce::File> got;
+        auto files = kiloheartsFolders();
 #if JUCE_WINDOWS
-            // (2026-12-22: the installer app Assembler keeps counts as installed, like the app in Applications on the Mac)
-            if (kiloheartsCopy().existsAsFile()) { found = true; got.add(kiloheartsCopy()); }
+        // (2026-12-22: the installer app Assembler keeps counts as installed, like the app in Applications on the Mac)
+        if (kiloheartsCopy().existsAsFile()) files.add(kiloheartsCopy());
 #endif
-            for (bool user : { false, true })
-                for (auto& [fmt, dir] : pluginFolders(user))
-                    if (dir.getChildFile("Kilohearts").isDirectory()) { found = true; got.add(dir.getChildFile("Kilohearts")); }
-            if (found) r.since = earliestInstall(got);
-            if (found) { r.present = true; r.version = r.record.exists ? r.record.version : juce::String(); return r; }
-        }
-        // the hint is the computer's own answer: not found means not installed (even if Assembler installed it once)
-        r.present = false;
+        foundFiles(files, r);
         return r;
     }
     // nothing to look at but Assembler's own record

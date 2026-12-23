@@ -18,7 +18,6 @@ public:
     void setMode(Mode m);                       // (kept in Assembler's settings)
     bool isDark() const;
     const Palette& pal() const { return isDark() ? darkPal : lightPal; }
-    juce::String modeName() const;
 
     juce::Font sans(float size, int weight = 400) const;   // weight: 400 regular, 600 semibold, 700 bold
     juce::Font mono(float size) const;
@@ -34,9 +33,8 @@ private:
     juce::Image schoolLogo;
 };
 
-// small drawings for the marks the fonts don't have: a check mark, an arrow, the refresh arrow
+// small drawings for the marks the fonts don't have: a check mark, the refresh arrow
 void drawCheck(juce::Graphics& g, juce::Rectangle<float> r, juce::Colour c, float thickness);
-void drawArrowRight(juce::Graphics& g, juce::Rectangle<float> r, juce::Colour c);
 void drawRefresh(juce::Graphics& g, juce::Rectangle<float> r, juce::Colour c);
 
 } // namespace ada

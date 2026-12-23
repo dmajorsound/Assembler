@@ -40,7 +40,7 @@ juce::Time installTime(const juce::File& f);
 InstalledInfo detectInstalled(const ItemDef& it, const KnownTool* known);
 
 // Windows: where Assembler keeps the Kilohearts Installer app (the student's own apps folder, no administrator rights).
-// Why (2026-12-22, bug): see keepKilohearts in Runner.cpp.
+// Why (2026-12-22, bug): see keepKilohearts in RunnerFiles.cpp.
 juce::File kiloheartsCopy();
 
 // Windows: a program's own uninstaller, from its entry in the Apps list (see Installed.cpp)
@@ -57,11 +57,15 @@ bool sameProgram(const juce::String& displayName, const juce::String& name);
 
 // the plug-in folders of this system: format -> folder
 std::map<juce::String, juce::File> pluginFolders(bool userLevel);
+// Kilohearts' own folders inside them (only the ones that exist)
+juce::Array<juce::File> kiloheartsFolders();
 // plug-in files whose name contains the words (spaces, dashes, case ignored); the formats found are added to "formats"
+juce::Array<juce::File> pluginsByName(const juce::String& hint, juce::StringArray* formats = nullptr);
 // Pro Tools (AAX) files with those words in their name: only for removing them, never installed
 juce::Array<juce::File> aaxByName(const juce::String& hint);
 juce::File aaxFolder();
-juce::Array<juce::File> pluginsByName(const juce::String& hint, juce::StringArray* formats = nullptr);
+// extension files in REAPER's UserPlugins folder whose name starts like this
+juce::Array<juce::File> extensionsByName(const juce::String& prefix);
 juce::String pluginExtension(const juce::String& format);   // "vst3" -> ".vst3", "au" -> ".component"
 
 } // namespace ada

@@ -5,13 +5,17 @@
 //   4. the macOS install script for every kind of download is written into a folder (the build checks it with sh -n and
 //      runs it with stand-ins for hdiutil and installer)
 //   ada_checks <folder>
+#include "MacChip.h"
 #include "Manifest.h"
 #include "Reaper.h"
 #include "Installed.h"
+#include "MacScript.h"
 #include "Runner.h"
+#include "WinSetup.h"
 #include "Util.h"
 #include "AdaData.h"
 #include "Vault.h"
+#include <atomic>
 #include <cstdio>
 #include <memory>
 
@@ -304,9 +308,9 @@ int main(int argc, char** argv) {
         const uint8_t universal[] = { 0xca, 0xfe, 0xba, 0xbe, 0, 0, 0, 2,  1, 0, 0, 7, 0, 0, 0, 3, 0, 0, 0x40, 0, 0, 0, 0, 0, 0, 0, 0, 14,
                                       1, 0, 0, 12, 0, 0, 0, 0, 0, 0, 0x80, 0, 0, 0, 0, 0, 0, 0, 0, 14 };
         const uint8_t intelFat[] = { 0xca, 0xfe, 0xba, 0xbe, 0, 0, 0, 1,  1, 0, 0, 7, 0, 0, 0, 3, 0, 0, 0x40, 0, 0, 0, 0, 0, 0, 0, 0, 14 };
-        expect(ada::Catalog::machoChip(armThin, sizeof(armThin)) == 1 && ada::Catalog::machoChip(intelThin, sizeof(intelThin)) == 0
-               && ada::Catalog::machoChip(universal, sizeof(universal)) == 1 && ada::Catalog::machoChip(intelFat, sizeof(intelFat)) == 0
-               && ada::Catalog::machoChip("#!/bin/sh", 9) == -1, "Mac REAPER: Apple chip, Intel only, universal, not a program");
+        expect(ada::machoChip(armThin, sizeof(armThin)) == 1 && ada::machoChip(intelThin, sizeof(intelThin)) == 0
+               && ada::machoChip(universal, sizeof(universal)) == 1 && ada::machoChip(intelFat, sizeof(intelFat)) == 0
+               && ada::machoChip("#!/bin/sh", 9) == -1, "Mac REAPER: Apple chip, Intel only, universal, not a program");
         // SWS from the ReaTeam Extensions list (2026-12-21, Bernd's decision): the extension file, not its Python helper
         const char* rt = R"xml(<index version="1" name="ReaTeam Extensions"><category name="Extensions">
 <reapack name="reaper-oss_SWS.ext" type="extension"><version name="2.14.0.7" time="2025-09-07T20:58:38Z">
@@ -462,6 +466,21 @@ int main(int argc, char** argv) {
                && !ada::tooLongForWindows("C:", juce::String::repeatedString("a", 200) + "/" + juce::String::repeatedString("b", 55))
                && ada::tooLongForWindows("C:", juce::String::repeatedString("a", 200) + "/" + juce::String::repeatedString("b", 56))
                && ada::tooLongForWindows("C:", juce::String::repeatedString("a", 246) + "/b"), "config: paths too long for Windows are found");
+    }
+
+    // (2026-12-23: the newest versions are asked for several at a time)
+    {
+        std::vector<int> done(50, 0);
+        std::atomic<int> now { 0 }, most { 0 };
+        ada::runInParallel(50, 4, [&](int i) {
+            const int n = ++now;
+            for (int m = most; n > m && !most.compare_exchange_weak(m, n);) {}
+            juce::Thread::sleep(2);
+            done[(size_t)i]++;
+            --now;
+        });
+        ada::runInParallel(0, 4, [&](int) { done.clear(); });
+        expect(done == std::vector<int>(50, 1) && now == 0 && most >= 2 && most <= 4, "parallel: every job once, never more than four at a time");
     }
 
     std::printf("%s\n", failures == 0 ? "all checks passed" : "SOME CHECKS FAILED");

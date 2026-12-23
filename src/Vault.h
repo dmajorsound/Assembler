@@ -20,6 +20,7 @@ namespace ada {
 struct VaultGroup {
     juce::String role;                   // "student" | "teacher"
     juce::MemoryBlock salt, nonce, data, tag;
+    bool operator==(const VaultGroup& o) const { return role == o.role && salt == o.salt && nonce == o.nonce && data == o.data && tag == o.tag; }
 };
 
 struct Vault {
@@ -27,6 +28,7 @@ struct Vault {
     int iter = 0;
     std::vector<VaultGroup> groups;
     bool empty() const { return groups.empty(); }
+    bool operator==(const Vault& o) const { return label == o.label && iter == o.iter && groups == o.groups; }
 };
 
 // what a group's password opens

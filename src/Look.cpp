@@ -36,8 +36,6 @@ bool Look::isDark() const {
     return juce::Desktop::getInstance().isDarkModeActive();
 }
 
-juce::String Look::modeName() const { return md == dark ? "Dark" : md == light ? "Light" : "System"; }
-
 juce::Font Look::sans(float size, int weight) const {
     auto tf = weight >= 700 ? bold : weight >= 600 ? semibold : regular;
     return juce::Font(juce::FontOptions().withTypeface(tf).withHeight(size));
@@ -52,15 +50,6 @@ void drawCheck(juce::Graphics& g, juce::Rectangle<float> r, juce::Colour c, floa
     p.lineTo(r.getX() + r.getWidth() * 0.90f, r.getY() + r.getHeight() * 0.22f);
     g.setColour(c);
     g.strokePath(p, juce::PathStrokeType(thickness, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
-}
-
-void drawArrowRight(juce::Graphics& g, juce::Rectangle<float> r, juce::Colour c) {
-    const float y = r.getCentreY(), x0 = r.getX() + 1, x1 = r.getRight() - 1, h = r.getHeight() * 0.28f;
-    juce::Path p;
-    p.startNewSubPath(x0, y); p.lineTo(x1, y);
-    p.startNewSubPath(x1 - h, y - h); p.lineTo(x1, y); p.lineTo(x1 - h, y + h);
-    g.setColour(c);
-    g.strokePath(p, juce::PathStrokeType(1.2f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
 }
 
 void drawRefresh(juce::Graphics& g, juce::Rectangle<float> r, juce::Colour c) {
