@@ -114,7 +114,6 @@ bool Catalog::parse(const juce::String& json, Manifest& m) {
     if (!v.isObject() || (int)v["schema"] != 1) return false;
     m = {};
     m.revision = (int)v["revision"];
-    m.updated = str(v, "updated").substring(0, 40);
     if (const juce::var msg = v["message"]; msg.isObject()) {
         m.message.show = flag(msg, "show", false);
         m.message.title = str(msg, "title").substring(0, 120);
@@ -137,14 +136,8 @@ bool Catalog::parse(const juce::String& json, Manifest& m) {
             if (d.iconPath.isNotEmpty() && !repoPath(d.iconPath)) d.iconPath.clear();
             if (d.manual.isNotEmpty() && !httpsUrl(d.manual)) d.manual.clear();
             d.visible = flag(t, "visible", true);
-            // (read, but it ticks nothing any more: Bernd wants nothing ticked when Assembler opens, 2026-12-14, PR #8)
-            d.preselect = flag(t, "preselect", true);
+            // (older lists also have "preselect"; not read: Bernd wants nothing ticked when Assembler opens, 2026-12-14, PR #8)
             d.here = flag(t["platforms"], kOs, true);
-            for (auto* f : { "vst3", "au", "clap" })
-                if (flag(t["formats"], f, false)) d.formats.add(f);
-#if JUCE_WINDOWS
-            d.formats.removeString("au");
-#endif
             const juce::var src = t["source"];
             d.source = str(src, "type");
             // Why (2026-12-21, Bernd: "Schülerinnen sollen so wenig wie möglich konfigurieren, alles an seinem richtigen
@@ -268,12 +261,11 @@ void Catalog::parseKnown(const juce::String& json, std::map<juce::String, KnownT
             KnownTool k;
             k.repo = str(t, "repo");
             k.plugin = str(t, "kind") == "plugin";
-            k.pkg = str(o, "pkg"); k.uninstall = str(o, "uninstall"); k.receipt = str(o, "receipt");
+            k.pkg = str(o, "pkg"); k.receipt = str(o, "receipt");
             k.bundle = str(o, "bundle"); k.file = str(o, "file"); k.appid = str(o, "appid");
             k.admin = flag(o, "admin", true);
             if (!plain(k.repo, 60, "._-")) continue;
             if (k.pkg.isNotEmpty() && !plain(k.pkg, 60, " ._-!")) continue;
-            if (k.uninstall.isNotEmpty() && !plain(k.uninstall, 60, " ._-!")) k.uninstall.clear();
             if (k.receipt.isNotEmpty() && !plain(k.receipt, 80, ".-_")) continue;
             if (k.bundle.isNotEmpty() && !plain(k.bundle, 40, "._-")) continue;
             if (k.file.isNotEmpty() && !plain(k.file, 200, " ._-/\\~%")) continue;
@@ -450,7 +442,6 @@ void Catalog::run() {
         linkKnown(s.manifest, s.known);
         m = s.manifest;
         known = s.known;
-        s.fromNetwork = fromNet;
         if (!fromNet)
             s.problem = status == 404 ? "Assembler can't read its list yet: the Assembler repository is private or has no manifest.json."
                                       : "GitHub can't be reached. Check your internet connection, then try again (arrow at the top right).";
@@ -496,7 +487,7 @@ static juce::String linkEndingWith(const juce::String& body, const juce::String&
 }
 
 // REAPER: the newest version and its installer, read from reaper.fm
-static Remote fetchReaper(const ItemDef& it, const Cancelled& cancelled) {
+static Remote fetchReaper(const Cancelled& cancelled) {
     Remote r;
     juce::String body; int status = 0;
     if (!httpGet("https://www.reaper.fm/download.php", body, status, 8000, cancelled, 1000000)) {
@@ -515,7 +506,6 @@ static Remote fetchReaper(const ItemDef& it, const Cancelled& cancelled) {
     r.asset = link;
     r.page = "https://www.reaper.fm/download.php";
     r.state = 1;
-    juce::ignoreUnused(it);
     if (auto p = probe(link, 8000, cancelled); p.ok && p.size > 0) r.size = p.size;
     return r;
 }
@@ -642,7 +632,7 @@ Remote Catalog::fetch(const ItemDef& it, const std::map<juce::String, KnownTool>
         r.stamp = stamps.joinIntoString("|");
         return r;
     }
-    if (it.source == "reaper") return fetchReaper(it, cancelled);
+    if (it.source == "reaper") return fetchReaper(cancelled);
     if (it.source == "sws") return fetchSws(it, cancelled);
     if (it.source == "reapack") return fetchReaPack(it, cancelled);
     if (it.source == "url") {

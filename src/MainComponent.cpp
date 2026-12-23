@@ -2,7 +2,6 @@
 #include "MainComponent.h"
 #include "Look.h"
 #include "Util.h"
-#include "Net.h"
 #include "Reaper.h"
 #include <juce_cryptography/juce_cryptography.h>
 
@@ -19,11 +18,6 @@ static const juce::String kEllipsis = juce::String(juce::CharPointer_UTF8(" \xe2
 static constexpr const char* kSchool = "https://www.spengergasse.at/";
 
 static juce::String formatLabel(const juce::String& f) { return f == "vst3" ? "VST3" : f == "au" ? "AU" : f == "clap" ? "CLAP" : f.toUpperCase(); }
-static juce::String formatHint(const juce::String& f) {
-    if (f == "vst3") return "VST3: for REAPER, Nuendo, Cubase and most other DAWs.";
-    if (f == "au") return "Audio Unit: for Logic Pro, GarageBand and other hosts that use Audio Units.";
-    return "CLAP: for REAPER, Bitwig Studio and other DAWs that support CLAP.";
-}
 static float textW(const juce::Font& f, const juce::String& s) { return juce::GlyphArrangement::getStringWidth(f, s); }
 static bool onWindows() {
 #if JUCE_WINDOWS
@@ -153,12 +147,6 @@ juce::String tagsFor(const ItemDef& it) {
     return (f == t.end() ? juce::String() : f->second) + " " + it.kind + " " + it.id;
 }
 
-// A REAPER config package (.ReaperConfigZip) that Assembler copied as a file: REAPER has to import it itself
-const FileDef* configZipOf(const ItemDef& it) {
-    // (since 2026-12-08, version 0.1.6 beta: it returns nothing, so the side panel's import steps no longer show)
-    (void)it;   // Assembler puts the configuration into REAPER itself now: nothing to import by hand
-    return nullptr;
-}
 } // namespace
 
 // ---- setup -----------------------------------------------------------------------------------------------------------
@@ -189,7 +177,7 @@ MainComponent::MainComponent(bool off) : offline(off) {
         self->onQuitForUpdate = [this] { if (onQuitForUpdate) onQuitForUpdate(); };
         detect();
     }
-    runner.onChange = [this] { runStatus = runner.status(); runLine = runner.current(); repaint(); };
+    runner.onChange = [this] { runStatus = runner.status(); repaint(); };
     runner.onFinished = [this] { runFinished(); };
     juce::Desktop::getInstance().addDarkModeSettingListener(this);
     setSize(juce::jlimit(kMinW, kMaxW, settings().getIntValue("win.w", kDefaultW)), juce::jlimit(kMinH, kMaxH, settings().getIntValue("win.h", kDefaultH)));
@@ -724,7 +712,7 @@ void MainComponent::paintCard(juce::Graphics& g, int index, juce::Rectangle<floa
             case ItemStatus::failed:      st = "Didn't work"; sc = p.redText; break;
             case ItemStatus::cancelled:   st = "Cancelled"; sc = p.sub; break;
         }
-    } else if (mode != picking && mode != confirm) { st = s.status; }
+    }
     const float fy = r.getBottom() - 8 * k - 18 * k, fh = 18 * k, fx = r.getX() + 12 * k;
     const auto sf = L.sans(juce::jmax(9.0f, 11.5f * k), 600);
     const bool showVer = k >= 0.72f && s.top.isNotEmpty();
@@ -754,7 +742,6 @@ void MainComponent::paintBar(juce::Graphics& g, juce::Rectangle<int> r) {
     g.drawRoundedRectangle(box.reduced(0.75f), 10.0f, 1.5f);
     // the buttons, right to left
     float right = (float)r.getRight() - 8;
-    const int dy = HEADER - mainScrollY;
     for (auto& h : hits) {
         if (h.region != 1 || (h.kind != barGo && h.kind != barLater && h.kind != barNotes)) continue;
         const auto hr = h.r.toFloat();
@@ -776,7 +763,6 @@ void MainComponent::paintBar(juce::Graphics& g, juce::Rectangle<int> r) {
         }
         right = juce::jmin(right, hr.getX() - 4);
     }
-    juce::ignoreUnused(dy);
     float pgW = 0;
     if (b.progress) {
         pgW = 150;
@@ -979,7 +965,6 @@ void MainComponent::sideContent(juce::Graphics* g) {
     const bool rm = scope == rmScope, choosing = mode == picking, confirming = mode == confirm;
     const auto pk = picked();
     const int n = (int)pk.size();
-    if (g == nullptr) stepKeys.clear();
 
     // is there anything the user could tick? (then "nothing picked" is their choice, not "up to date")
     bool anyEligible = false;
@@ -1308,27 +1293,27 @@ void MainComponent::sideContent(juce::Graphics* g) {
             else miniRow(*it, it->what, "Waiting", p.sub, false, false, p.sub, true);
         }
     } else if (mode == after) {
-        std::vector<const ItemDef*> guided, packs;
+        std::vector<const ItemDef*> guided;
         bool rea = false, scan = false;
         for (auto& id : runQueue) {
             const auto f = runStatus.find(id);
             const ItemDef* it = itemOf(id);
             if (it == nullptr || f == runStatus.end() || f->second.phase != ItemStatus::done) continue;
             if (!runUninstall && guideFor(id) != nullptr && (id != "kilohearts" || !khOpened)) guided.push_back(it);
-            if (!runUninstall && it->isFiles() && configZipOf(*it) != nullptr) packs.push_back(it);
+            // (a config package needs no steps here: since 2026-12-08, version 0.1.6 beta, Assembler puts it into REAPER itself.
+            // The import steps from before were still in the code, unreachable; taken out 2026-12-23, Bernd's wish: tidy up)
             if (it->isFiles() || it->installType == "dylib" || it->installType == "dll") rea = true;
             if (it->isPlugin()) scan = true;
         }
         if (scan) rea = true;   // new plug-ins: REAPER finds them when it starts again
         // the Kilohearts steps come first: its installer is the window that just opened (2026-12-21, Bernd's wish)
         if (khOpened && itemOf("kilohearts") != nullptr) guided.insert(guided.begin(), itemOf("kilohearts"));
-        const auto step = [&](const juce::String& key, int number, const juce::String& title, const juce::String& detail, bool done) {
+        const auto step = [&](int number, const juce::String& title, const juce::String& detail, bool done) {
             const float th = para(nullptr, title, 13.0f, p.ink, 0, 0, (float)(pw - 32));
             const float dh = detail.isEmpty() ? 0.0f : para(nullptr, detail, 12.0f, p.sub, 0, 0, (float)(pw - 32));
             const int h = juce::jmax(22, (int)(th + dh)) + 10;
             // (only a list to read: a click doesn't tick a step, Bernd 2026-12-14, PR #11 - a step turned green when clicked)
-            if (g == nullptr) stepKeys.push_back(key);
-            else {
+            if (g != nullptr) {
                 const juce::Rectangle<float> c((float)px, (float)cy + 5, 22, 22);
                 if (done) { g->setColour(p.green); g->fillEllipse(c); drawCheck(*g, c.reduced(5.5f), juce::Colours::white, 1.8f); }
                 else { g->setColour(p.sub); g->drawEllipse(c.reduced(0.75f), 1.5f); g->setFont(L.sans(12.0f, 700)); g->drawText(juce::String(number), c, juce::Justification::centred, false); }
@@ -1352,11 +1337,9 @@ void MainComponent::sideContent(juce::Graphics* g) {
             const Guide& gd = *guideFor(it->id);
             groupHead(it, gd.title);
             for (int si = 0; si < (int)gd.steps.size(); si++) {
-                const auto key = it->id + ":" + juce::String(si);
                 const bool licDone = it->id == "reaper" && si == 1 && reaperActivated();
-                const bool done = (doneKeys.count(key) && doneKeys.at(key)) || licDone || (gd.watch && si == (int)gd.steps.size() - 1 && foundKilohearts);
-                step(key, si + 1, gd.steps[(size_t)si].first, gd.steps[(size_t)si].second, done);
-                if (si == (int)gd.steps.size() - 2 && gd.open && false) {}
+                const bool done = licDone || (gd.watch && si == (int)gd.steps.size() - 1 && foundKilohearts);
+                step(si + 1, gd.steps[(size_t)si].first, gd.steps[(size_t)si].second, done);
             }
             // REAPER without a license, and Soundly: the button that opens the help card (2026-12-21, request)
             const bool licNow = it->id == "reaper" && (!reaperActivated() || newLicenseWaiting());
@@ -1405,36 +1388,13 @@ void MainComponent::sideContent(juce::Graphics* g) {
                 cy += 22;
             }
         }
-        for (auto* it : packs) {
-            const FileDef* cf = configZipOf(*it);
-            groupHead(it, it->name);
-            const auto key = it->id + ":import";
-            step(key + "1", 1, "In REAPER choose *Options, Import configuration...*", "Pick *" + cf->name + "*. Assembler put it in your REAPER Configurations folder.", doneKeys.count(key + "1") && doneKeys.at(key + "1"));
-            step(key + "2", 2, "Confirm in REAPER's import window", "REAPER takes it from there.", doneKeys.count(key + "2") && doneKeys.at(key + "2"));
-            configFile = resolveTarget(cf->target).getChildFile(cf->name);
-            const int bw = (int)textW(L.sans(12.5f, 700), "Show the file") + 44;
-            cy += 6;
-            add({ px + 32, cy, bw, 30 }, showConfig, 0, 2);
-            if (g != nullptr) {
-                const auto r = juce::Rectangle<float>((float)px + 32, (float)cy, (float)bw, 30);
-                g->setColour(p.accent);
-                g->drawRoundedRectangle(r.reduced(0.6f), 8.0f, 1.2f);
-                if (hoverKind == showConfig) { g->setColour(p.accent.withAlpha(0.07f)); g->fillRoundedRectangle(r.reduced(1.0f), 7.5f); }
-                g->setFont(L.sans(12.5f, 700));
-                g->drawText("Show the file", r.withTrimmedLeft(24), juce::Justification::centredLeft, false);
-                juce::Path o; o.startNewSubPath(r.getX() + 15, r.getCentreY() - 4); o.lineTo(r.getX() + 15, r.getCentreY() + 4); o.lineTo(r.getX() + 10, r.getCentreY() + 4);
-                o.lineTo(r.getX() + 10, r.getCentreY() - 4); o.closeSubPath();
-                g->strokePath(o, juce::PathStrokeType(1.3f));
-            }
-            cy += 30 + 4;
-        }
-        if (rea || scan) {
+        if (rea) {
             groupHead(snap.item("reaper"), "In REAPER");
             int num = 1;
-            if (rea) step("rea", num++, "Restart REAPER", runUninstall ? "Quit REAPER and open it again." : "To apply the changes.", doneKeys.count("rea") && doneKeys.at("rea"));
-            if (scan) step("scan", num++, runUninstall ? "Removed plug-ins still in the list? Do a VST3 rescan" : "Plug-ins missing? Do a VST3 rescan", rescanPath(), doneKeys.count("scan") && doneKeys.at("scan"));
+            step(num++, "Restart REAPER", runUninstall ? "Quit REAPER and open it again." : "To apply the changes.", false);
+            if (scan) step(num++, runUninstall ? "Removed plug-ins still in the list? Do a VST3 rescan" : "Plug-ins missing? Do a VST3 rescan", rescanPath(), false);
         }
-        if (guided.empty() && packs.empty() && !rea && !scan) cy += (int)para(g, "Nothing left to do.", 12.5f, p.sub, (float)px, (float)cy + 12, (float)pw) + 12;
+        if (guided.empty() && !rea) cy += (int)para(g, "Nothing left to do.", 12.5f, p.sub, (float)px, (float)cy + 12, (float)pw) + 12;
     } else {
         for (auto& id : runQueue) {
             const ItemDef* it = itemOf(id);
@@ -2202,7 +2162,7 @@ void MainComponent::backToList(Scope s) {
     // back to the list: what the user picked stays picked (what is installed now drops out by itself),
     // what they left out stays out - also after a step that didn't work
     // (2026-12-14, PR #6: before, back to the list and the refresh button ticked every needed item again)
-    mode = picking; runStatus.clear(); runQueue.clear(); doneKeys.clear(); rmTicked.clear();
+    mode = picking; runStatus.clear(); runQueue.clear(); rmTicked.clear();
     scope = s; sideScrollY = 0; runUninstall = false;
     recomputeDefaults(); relayout();
 }
@@ -2318,9 +2278,6 @@ void MainComponent::mouseUp(const juce::MouseEvent& e) {
             break;
         }
         case backBtn: if (mode == confirm) { mode = picking; relayout(); } break;
-        case showConfig:
-            if (configFile.existsAsFile()) configFile.revealToUser(); else configFile.getParentDirectory().revealToUser();
-            break;
         case saveLog: saveLogAs(); break;
         case mailLog: mailLogToSupport(); break;
         case showFiles: {
@@ -2328,10 +2285,6 @@ void MainComponent::mouseUp(const juce::MouseEvent& e) {
             if (f.isDirectory()) f.revealToUser(); else logFile().revealToUser();
             break;
         }
-        // (no longer reached since 2026-12-14, PR #11: the steps have no click area any more; see the step lambda)
-        case stepBtn:
-            if (idx >= 0 && idx < (int)stepKeys.size()) { const auto k = stepKeys[(size_t)idx]; doneKeys[k] = !(doneKeys.count(k) && doneKeys[k]); repaint(); }
-            break;
         case openGuide: {
             const juce::File f = kiloheartsInstaller();
             if (f.exists()) f.startAsProcess();
@@ -2466,7 +2419,6 @@ Plan MainComponent::makePlan(bool uninstall) const {
         if (auto* r = remoteOf(it)) p.remote = *r;
         if (it.source == "url" && p.remote.asset.isEmpty()) p.remote.asset = it.link;
         if (it.source == "url" && it.detect == "manual" && p.remote.version.isEmpty()) p.remote.version = it.version;
-        if (auto iit = installed.find(it.id); iit != installed.end()) p.before = iit->second;
         if (const KnownTool* k = snap.knownFor(it)) {
             p.known = *k;
             p.isKnown = true;
@@ -2531,7 +2483,6 @@ void MainComponent::beginRun(Plan pl, const juce::File& backupDir) {
     runQueue.clear();
     for (auto& it : pl.items) runQueue.push_back(it.item.id);
     runUninstall = pl.uninstall;
-    doneKeys.clear();
     foundKilohearts = false;
     khOpened = false;
     mode = running;

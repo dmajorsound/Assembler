@@ -21,7 +21,6 @@ struct PlanItem {
     bool isKnown = false;
     juce::StringArray on;            // known tools: the installer's choices to switch on (the picked formats)
     juce::StringArray choices;       // known tools: every choice the installer has
-    InstalledInfo before;            // what was there before (for the record of Bernd's files)
 };
 
 struct Plan {
@@ -47,7 +46,6 @@ public:
     void cancel();                   // stops downloads; an installer that already runs finishes its item
     bool isRunning() const { return running.load(); }
     std::map<juce::String, ItemStatus> status() const;   // by item id, plus "backup"
-    juce::String current() const;    // "2 of 5 · Ahh! 1.4.0"
     std::function<void()> onChange;  // message thread
     std::function<void()> onFinished;
 
@@ -74,7 +72,6 @@ private:
     std::map<juce::String, juce::String> stamps;   // url items: the stamp of the downloaded file
     mutable std::mutex mu;
     std::map<juce::String, ItemStatus> st;
-    juce::String cur;
     std::atomic<bool> running { false }, stopRequested { false };
 };
 

@@ -19,7 +19,7 @@ bool httpGet(const juce::String& url, juce::String& body, int& status, int timeo
 struct Probe {
     bool ok = false;
     int status = 0;
-    juce::String stamp, finalUrl, error;
+    juce::String stamp, error;
     juce::int64 size = -1;
     juce::Time modified;           // Last-Modified: when the file at the link last changed (juce::Time() = not said)
 };

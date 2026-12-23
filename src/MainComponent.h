@@ -62,7 +62,7 @@ public:
     void setTestLog(bool blink, bool handled, const juce::File& saved) { blinkOn = blink; logHandled = handled; savedLog = saved; logBlinks = seriousFailures() ? 8 : 0; repaint(); }
 
 private:
-    enum Kind { none, card, qicon, refresh, searchClear, scopeBtn, chip, extra, goBtn, backBtn, stepBtn, openGuide, showConfig, showFiles,
+    enum Kind { none, card, qicon, refresh, searchClear, scopeBtn, chip, extra, goBtn, backBtn, openGuide, showFiles,
                 updNote, site, barGo, barLater, barNotes, updKeys, saveLog, mailLog, untickAll, licBtn, soundlyBtn };
     struct Hit { juce::Rectangle<int> r; Kind kind; int index; int region; };   // region: 0 fixed, 1 cards (scroll), 2 side list (scroll)
 
@@ -201,8 +201,6 @@ private:
     std::map<juce::String, ItemStatus> runStatus;
     std::vector<juce::String> runQueue;
     bool runUninstall = false;
-    juce::String runLine;
-    std::map<juce::String, bool> doneKeys;
     bool foundKilohearts = false;
     bool khOpened = false;                       // Assembler opened the Kilohearts Installer after this run (its steps show)
     bool testMode = false;
@@ -210,8 +208,6 @@ private:
 
     juce::TextEditor searchBox;
     std::vector<Hit> hits;
-    juce::File configFile;   // the REAPER config package that was just copied (for its "Show the file" button)
-    std::vector<juce::String> stepKeys;          // the steps in the "after" panel (a hit's index points here)
     float u = 1.0f;
     int mainScrollY = 0, mainContentH = 0, sideScrollY = 0, sideContentH = 0;
     juce::Rectangle<int> sideList;               // the scrolling part of the side panel (window coordinates)

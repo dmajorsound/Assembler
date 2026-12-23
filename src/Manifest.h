@@ -26,7 +26,7 @@ struct FileDef {
 // Ahh!, Alfred, Binocular and OLAAF exactly like Collector does - only the picked plug-in formats, the right package.
 struct KnownTool {
     juce::String repo;                    // GitHub repository name, e.g. "Ahhh"
-    juce::String pkg, uninstall;          // macOS: the installer and uninstaller packages inside the tool's .dmg
+    juce::String pkg;                     // macOS: the installer package inside the tool's .dmg
     juce::String receipt;                 // macOS: package id; plug-ins add ".vst3" / ".au" / ".clap"
     juce::String bundle;                  // plug-ins: the file name without extension (Ahh -> Ahh.vst3)
     juce::String file;                    // other tools: the file that shows it is installed
@@ -40,9 +40,8 @@ struct KnownTool {
 
 struct ItemDef {
     juce::String id, name, what, group, kind, iconPath, manual;
-    bool visible = true, preselect = true;
+    bool visible = true;
     bool here = true;                     // offered on this system
-    juce::StringArray formats;            // plug-ins: the formats it offers ("vst3", "au", "clap")
 
     juce::String source;                  // url | github | files
     juce::String detect;                  // url: auto (Assembler watches the link) | manual (Bernd types the version)
@@ -78,7 +77,6 @@ struct Message {
 
 struct Manifest {
     int revision = 0;
-    juce::String updated;
     Message message;
     // this school year's REAPER license and Soundly codes, locked per group (see Vault.h; admin page tab "Licenses")
     // Rationale (2026-12-21, request): first planned as a readable "soundlyCode"; Bernd then wanted the REAPER license and
@@ -112,7 +110,6 @@ public:
         std::map<juce::String, KnownTool> known;   // by repository name
         std::map<juce::String, Remote> remote;     // by item id
         std::map<juce::String, juce::Image> icons;
-        bool fromNetwork = false;         // false: GitHub didn't answer, an older copy is shown
         bool loading = true;
         juce::String problem;             // a sentence for the user when GitHub can't be reached
         const ItemDef* item(const juce::String& id) const;

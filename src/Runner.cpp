@@ -16,9 +16,6 @@
 
 namespace ada {
 
-static const juce::String dotSep = juce::String(juce::CharPointer_UTF8(" \xc2\xb7 "));
-static const juce::String ellipsis = juce::String(juce::CharPointer_UTF8(" \xe2\x80\xa6"));
-
 namespace { bool reaperIsRunning(); }   // (below, with the REAPER files)
 
 #if JUCE_WINDOWS
@@ -82,7 +79,6 @@ void Runner::start(const Plan& p) {
         st.clear();
         if (plan.backup) st["backup"] = {};
         for (auto& it : plan.items) st[it.item.id] = {};
-        cur.clear();
     }
     stopRequested = false;
     running = true;
@@ -92,7 +88,6 @@ void Runner::start(const Plan& p) {
 void Runner::cancel() { stopRequested = true; }
 
 std::map<juce::String, ItemStatus> Runner::status() const { std::lock_guard<std::mutex> l(mu); return st; }
-juce::String Runner::current() const { std::lock_guard<std::mutex> l(mu); return cur; }
 ItemStatus Runner::get(const juce::String& id) const { std::lock_guard<std::mutex> l(mu); auto f = st.find(id); return f == st.end() ? ItemStatus() : f->second; }
 
 void Runner::set(const juce::String& id, ItemStatus::Phase ph, double prog, const juce::String& note) {
@@ -115,7 +110,6 @@ void Runner::run() {
 
     // 1. the backup of REAPER's settings
     if (plan.backup) {
-        { std::lock_guard<std::mutex> l(mu); cur = "Backing up your REAPER settings" + ellipsis; }
         set("backup", ItemStatus::installing, 1.0);
         juce::String err;
         const juce::File zip = backupReaperSettings(err, plan.backupDir);
@@ -137,11 +131,9 @@ void Runner::run() {
             auto& it = plan.items[(size_t)i];
             if (get(it.item.id).phase == ItemStatus::cancelled) continue;
             if (stopRequested.load()) { set(it.item.id, ItemStatus::cancelled); continue; }
-            { std::lock_guard<std::mutex> l(mu); cur = juce::String(i + 1) + " of " + juce::String(total) + dotSep + it.item.name; }
             uninstallItem(it);
         }
         removeElevated();
-        { std::lock_guard<std::mutex> l(mu); cur.clear(); }
         running = false;
         triggerAsyncUpdate();
         return;
@@ -154,8 +146,6 @@ void Runner::run() {
         auto& it = plan.items[(size_t)i];
         if (get(it.item.id).phase == ItemStatus::cancelled) continue;
         if (stopRequested.load()) { set(it.item.id, ItemStatus::cancelled); continue; }
-        { std::lock_guard<std::mutex> l(mu); cur = juce::String(i + 1) + " of " + juce::String(n) + dotSep + it.item.name
-                                                   + (it.remote.version.isNotEmpty() ? " " + shownVersion(it.remote.version) : juce::String()); }
         if (fetchItem(it, dir)) ready.push_back(&it);
     }
 
@@ -191,7 +181,6 @@ void Runner::run() {
     if (!installers.empty()) {
         if (stopRequested.load()) for (auto* it : installers) set(it->item.id, ItemStatus::cancelled);
         else {
-            { std::lock_guard<std::mutex> l(mu); cur = "Installing" + ellipsis; }
             triggerAsyncUpdate();
             installAll(installers, dir);
         }
@@ -206,7 +195,6 @@ void Runner::run() {
     for (auto& it : plan.items) if (get(it.item.id).phase == ItemStatus::failed) anyFailed = true;
     if (anyFailed) logLine("kept the work folder for support: " + dir.getFullPathName());
     else dir.deleteRecursively();
-    { std::lock_guard<std::mutex> l(mu); cur.clear(); }
     running = false;
     triggerAsyncUpdate();
 }
@@ -496,7 +484,6 @@ void Runner::removeElevated() {}
 void Runner::uninstallItem(PlanItem& it) {
     const juce::String id = it.item.id;
     set(id, ItemStatus::installing, 1.0);
-    { std::lock_guard<std::mutex> l(mu); cur = "Removing " + it.item.name + ellipsis; }
     juce::Array<juce::File> targets;
     const Record rec = readRecord(id);
 #if JUCE_WINDOWS
@@ -642,7 +629,6 @@ bool reaperIsRunning() {
 void Runner::installFiles(PlanItem& it, const juce::File& dir) {
     const juce::String id = it.item.id;
     set(id, ItemStatus::installing, 1.0);
-    { std::lock_guard<std::mutex> l(mu); cur = "Copying " + it.item.name + ellipsis; }
     Record rec = readRecord(id);
     Record next;
     next.rev = it.item.rev;
@@ -778,7 +764,6 @@ void Runner::readStatusFile(const juce::File& f, const std::vector<PlanItem*>& i
         const ItemStatus now = get(id);
         if (word == "start" && now.phase == ItemStatus::waiting) {
             set(id, ItemStatus::installing, 1.0);
-            std::lock_guard<std::mutex> l(mu); cur = (plan.uninstall ? "Removing " : "Installing ") + item->item.name + ellipsis;
         }
         else if (word == "ok" && now.phase != ItemStatus::done) set(id, ItemStatus::done, 1.0);
         else if (word == "fail" && now.phase != ItemStatus::failed) {
@@ -1063,7 +1048,6 @@ void Runner::installAll(const std::vector<PlanItem*>& items, const juce::File& d
     for (auto& [it, setup] : mine) {
         if (stopRequested.load()) { set(it->item.id, ItemStatus::cancelled); continue; }
         set(it->item.id, ItemStatus::installing, 1.0);
-        { std::lock_guard<std::mutex> l(mu); cur = "Installing " + it->item.name + ellipsis; }
         int rc;
         if (setup.hasFileExtension("msi")) rc = runMsi(setup);
         else rc = runAndWait(setup.getFullPathName(), setupArgs(*it));

@@ -67,7 +67,7 @@ int main(int argc, char** argv) {
     remote(s, "kilohearts", "", 60); remote(s, "tdrnova", "", 15);
     { Remote r; r.state = 1; r.version = "r3"; r.size = 2000000; s.remote["reaperconfig"] = r; }
     { Remote r; r.state = 1; r.version = "r12"; r.size = 1000000; s.remote["reaperkeys"] = r; }
-    s.loading = false; s.fromNetwork = true;
+    s.loading = false;
     s.manifest.items[0].version = "7.40"; s.manifest.items[1].version = "2.14"; s.manifest.items[5].version = "2026.3";
     s.manifest.items[6].version = "1.0"; s.manifest.items[7].version = "1.0"; s.manifest.items[8].version = "2.1"; s.manifest.items[9].version = "2.2.3";
     s.manifest.items[3].rev = 3; s.manifest.items[4].rev = 12;
