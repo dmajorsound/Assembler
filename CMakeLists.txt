@@ -40,7 +40,9 @@ juce_add_binary_data(AdaData NAMESPACE AdaData HEADER_NAME AdaData.h
 # One list for the app and its tests (2026-12-23, Bernd's wish: tidy up the code; before, every target had its own copy)
 #   the core    what Assembler does, without a window
 #   the window  everything that is drawn and clicked
-set(ADA_CORE src/Manifest.cpp src/Net.cpp src/Installed.cpp src/Reaper.cpp src/Runner.cpp src/Util.cpp src/Vault.cpp)
+set(ADA_CORE src/Manifest.cpp src/Newest.cpp src/Catalog.cpp src/MacChip.cpp src/Net.cpp src/Installed.cpp src/Reaper.cpp
+             src/Plan.cpp src/Runner.cpp src/RunnerFiles.cpp src/RunnerSetups.cpp src/RunnerRemove.cpp src/MacScript.cpp
+             src/WinSetup.cpp src/Util.cpp src/Vault.cpp)
 set(ADA_WINDOW src/MainComponent.cpp src/MainPaint.cpp src/MainRun.cpp src/MainTest.cpp src/SidePanel.cpp src/NoteLayer.cpp
                src/HelpLayer.cpp src/Draw.cpp src/Look.cpp src/ItemState.cpp src/Guides.cpp src/Licenses.cpp
                src/SupportLog.cpp src/SelfUpdate.cpp)

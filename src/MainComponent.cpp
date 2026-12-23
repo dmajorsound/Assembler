@@ -205,7 +205,7 @@ juce::String MainComponent::beforeText(const ItemDef& it) const {
 }
 
 juce::String MainComponent::removeText(const ItemDef& it) {
-    // (2026-12-22: Windows can ask too, see removeElevated in Runner.cpp)
+    // (2026-12-22: Windows can ask too, see removeElevated in RunnerRemove.cpp)
     if (it.isPlugin()) return juce::String("Removes the plug-in. Your presets stay.") + (onWindows() ? " Windows may ask for permission." : "");
     if (it.isExtensionFile()) return "Removes the extension from your REAPER folder.";
     if (it.isFiles()) return "Takes out the files and shortcuts Assembler added. Your own stay.";
@@ -719,8 +719,7 @@ void MainComponent::timerCallback() {
         // the Kilohearts Installer puts its plug-ins in the plug-in folders by itself: Assembler looks for them
         if (!foundKilohearts && ++watchTicks >= 20) {
             watchTicks = 0;
-            for (bool user : { false, true })
-                for (auto& [f, d] : pluginFolders(user)) if (d.getChildFile("Kilohearts").isDirectory()) foundKilohearts = true;
+            foundKilohearts = !kiloheartsFolders().isEmpty();
         }
         repaint();
     }
