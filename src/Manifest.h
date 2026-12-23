@@ -147,7 +147,8 @@ private:
     void run() override;
     void handleAsyncUpdate() override;
     Remote fetch(const ItemDef& it, const std::map<juce::String, KnownTool>& known) const;   // (Newest.cpp)
-    std::map<juce::String, Newest> newest;                 // by repository name (lower case); only touched by the loading thread
+    void loadIcon(const ItemDef& it);
+    std::map<juce::String, Newest> newest;                 // by repository name (lower case); written by run(), then only read
     mutable std::mutex mu;
     Snapshot s;
 };

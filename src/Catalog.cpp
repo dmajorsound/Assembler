@@ -119,30 +119,35 @@ void Catalog::run() {
                                       : "GitHub can't be reached. Check your internet connection, then try again (arrow at the top right).";
     }
     triggerAsyncUpdate();
-    // 2. what is newest, item by item
-    for (auto& it : m.items) {
+    // 2. what is newest, then the icons that aren't built in.
+    // Why several at once (2026-12-23, Bernd's wish: make it faster): most of the time goes into waiting for the servers'
+    // answers. One after the other, one slow server held up all tools after it. Four at once is little for every server.
+    std::vector<const ItemDef*> shown;
+    for (auto& it : m.items) if (it.here && it.visible) shown.push_back(&it);
+    runInParallel((int)shown.size(), 4, [&](int i) {
         if (threadShouldExit()) return;
-        if (!it.here || !it.visible) continue;
+        const ItemDef& it = *shown[(size_t)i];
         const Remote r = fetch(it, known);
         { std::lock_guard<std::mutex> l(mu); s.remote[it.id] = r; }
         triggerAsyncUpdate();
-    }
-    // 3. icons that aren't built in
-    for (auto& it : m.items) {
-        if (threadShouldExit()) return;
-        bool have;
-        { std::lock_guard<std::mutex> l(mu); have = s.icons[it.id].isValid(); }
-        if (!have) if (auto img = builtInIcon(it); img.isValid()) { std::lock_guard<std::mutex> l(mu); s.icons[it.id] = img; have = true; }
-        if (have || it.iconPath.isEmpty()) continue;
-        juce::MemoryBlock mb; int st = 0;
-        if (httpGetData(juce::String(kServer) + it.iconPath, mb, st, 6000, cancelled, 1000000)
-            || httpGetData(juce::String(kRaw) + it.iconPath, mb, st, 6000, cancelled, 1000000)) {
-            auto img = juce::ImageFileFormat::loadFrom(mb.getData(), mb.getSize());
-            std::lock_guard<std::mutex> l(mu); s.icons[it.id] = img;
-        }
-    }
+    });
+    runInParallel((int)m.items.size(), 4, [&](int i) { if (!threadShouldExit()) loadIcon(m.items[(size_t)i]); });
+    if (threadShouldExit()) return;
     { std::lock_guard<std::mutex> l(mu); s.loading = false; }
     triggerAsyncUpdate();
+}
+
+void Catalog::loadIcon(const ItemDef& it) {
+    { std::lock_guard<std::mutex> l(mu); if (s.icons[it.id].isValid()) return; }
+    juce::Image img = builtInIcon(it);
+    if (!img.isValid() && it.iconPath.isNotEmpty()) {
+        const auto cancelled = [this] { return threadShouldExit(); };
+        juce::MemoryBlock mb; int status = 0;
+        if (httpGetData(juce::String(kServer) + it.iconPath, mb, status, 6000, cancelled, 1000000)
+            || httpGetData(juce::String(kRaw) + it.iconPath, mb, status, 6000, cancelled, 1000000))
+            img = juce::ImageFileFormat::loadFrom(mb.getData(), mb.getSize());
+    }
+    if (img.isValid()) { std::lock_guard<std::mutex> l(mu); s.icons[it.id] = img; }
 }
 
 // ---- the state, as the window asks for it ------------------------------------------------------------------------------

@@ -2,6 +2,7 @@
 #include "MainComponent.h"
 #include "Guides.h"
 #include "Util.h"
+#include <algorithm>
 
 namespace ada {
 
@@ -77,6 +78,7 @@ void MainComponent::beginRun(Plan pl, const juce::File& backupDir) {
     sideScrollY = 0;
     runner.start(pl);
     runStatus = runner.status();
+    statusNews = false;
     relayout();
 }
 
@@ -126,8 +128,14 @@ MainComponent::LeftToDo MainComponent::leftToDo() const {
     return todo;
 }
 
+bool MainComponent::watchesKilohearts() const {
+    const auto todo = leftToDo();
+    return std::any_of(todo.guided.begin(), todo.guided.end(), [](const ItemDef* it) { return guideFor(it->id)->watch; });
+}
+
 void MainComponent::runFinished() {
     if (mode != running) return;
+    statusNews = false;
     runStatus = runner.status();
     const bool allGood = failedSteps().empty();
     // Why (2026-12-21, Bernd's wish): the Kilohearts plug-ins can only be installed and updated in the Kilohearts

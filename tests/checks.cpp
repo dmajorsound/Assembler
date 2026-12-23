@@ -15,6 +15,7 @@
 #include "Util.h"
 #include "AdaData.h"
 #include "Vault.h"
+#include <atomic>
 #include <cstdio>
 #include <memory>
 
@@ -465,6 +466,21 @@ int main(int argc, char** argv) {
                && !ada::tooLongForWindows("C:", juce::String::repeatedString("a", 200) + "/" + juce::String::repeatedString("b", 55))
                && ada::tooLongForWindows("C:", juce::String::repeatedString("a", 200) + "/" + juce::String::repeatedString("b", 56))
                && ada::tooLongForWindows("C:", juce::String::repeatedString("a", 246) + "/b"), "config: paths too long for Windows are found");
+    }
+
+    // (2026-12-23: the newest versions are asked for several at a time)
+    {
+        std::vector<int> done(50, 0);
+        std::atomic<int> now { 0 }, most { 0 };
+        ada::runInParallel(50, 4, [&](int i) {
+            const int n = ++now;
+            for (int m = most; n > m && !most.compare_exchange_weak(m, n);) {}
+            juce::Thread::sleep(2);
+            done[(size_t)i]++;
+            --now;
+        });
+        ada::runInParallel(0, 4, [&](int) { done.clear(); });
+        expect(done == std::vector<int>(50, 1) && now == 0 && most >= 2 && most <= 4, "parallel: every job once, never more than four at a time");
     }
 
     std::printf("%s\n", failures == 0 ? "all checks passed" : "SOME CHECKS FAILED");

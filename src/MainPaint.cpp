@@ -10,13 +10,16 @@ static constexpr auto RIGHT = juce::Justification::centredRight;
 
 void MainComponent::paint(juce::Graphics& g) {
     g.fillAll(Look::get().pal().bg);
-    paintHeader(g);
-    paintCards(g);
-    // a thin scroll bar for the cards when more apps are added than fit
+    // (only the parts that have to be drawn again: see timerCallback)
     const auto mr = mainRect();
-    drawScrollBar(g, mr, mainContentH, mainScrollY, (float)mr.getRight() - 8);
-    paintSide(g);
-    paintFooter(g);
+    if (g.clipRegionIntersects({ 0, 0, getWidth(), HEADER })) paintHeader(g);
+    if (g.clipRegionIntersects(mr)) {
+        paintCards(g);
+        // a thin scroll bar for the cards when more apps are added than fit
+        drawScrollBar(g, mr, mainContentH, mainScrollY, (float)mr.getRight() - 8);
+    }
+    if (g.clipRegionIntersects(sideRect())) paintSide(g);
+    if (g.clipRegionIntersects({ 0, getHeight() - FOOTER, getWidth(), FOOTER })) paintFooter(g);
 }
 
 // ---- header ------------------------------------------------------------------------------------------------------------
@@ -78,11 +81,11 @@ void MainComponent::paintCards(juce::Graphics& g) {
     juce::Graphics::ScopedSaveState ss(g);
     g.reduceClipRegion(mainRect());
     g.setOrigin(0, HEADER - mainScrollY);
-    if (!barBox.isEmpty()) paintBar(g);
+    if (!barBox.isEmpty() && g.clipRegionIntersects(barBox)) paintBar(g);
     g.setColour(p.sub);
     g.setFont(L.sans(11.5f, 700));
     for (auto& h : heads) g.drawText(h.title, h.r.getX(), h.r.getY() + 9, h.r.getWidth(), 16, LEFT, true);
-    for (auto& b : boxes) paintCard(g, b.item, b.r);
+    for (auto& b : boxes) if (g.clipRegionIntersects(b.r.getSmallestIntegerContainer())) paintCard(g, b.item, b.r);
     if (boxes.empty()) paintNoCards(g);
     else if (snap.problem.isNotEmpty() && mode == picking) {
         g.setColour(p.redText);

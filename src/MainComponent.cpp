@@ -55,11 +55,11 @@ MainComponent::MainComponent(bool off) : offline(off) {
         snap = catalog->snapshot();
         licenses.setVault(snap.manifest.vault);
         self = std::make_unique<SelfUpdate>();
-        self->onChange = [this] { relayout(); };
+        self->onChange = [this] { selfUpdateChanged(); };
         self->onQuitForUpdate = [this] { if (onQuitForUpdate) onQuitForUpdate(); };
         detect();
     }
-    runner.onChange = [this] { runStatus = runner.status(); repaint(); };
+    runner.onChange = [this] { statusNews = true; };   // (shown by the timer)
     runner.onFinished = [this] { runFinished(); };
     juce::Desktop::getInstance().addDarkModeSettingListener(this);
     setSize(juce::jlimit(kMinW, kMaxW, settings().getIntValue("win.w", kDefaultW)), juce::jlimit(kMinH, kMaxH, settings().getIntValue("win.h", kDefaultH)));
@@ -69,8 +69,12 @@ MainComponent::MainComponent(bool off) : offline(off) {
 MainComponent::~MainComponent() {
     juce::Desktop::getInstance().removeDarkModeSettingListener(this);
     stopTimer();
+    settings().saveIfNeeded();   // (the size of the window)
     detector.reset();
 }
+
+// (the search field's blue frame is drawn here, not by the field)
+void MainComponent::focusOfChildComponentChanged(FocusChangeType) { repaint(searchRect().expanded(2)); }
 
 void MainComponent::applyLook() {
     styleTextBox(searchBox, Look::get().sans(14.0f), "Search tools and plug-ins");
@@ -80,7 +84,9 @@ void MainComponent::applyLook() {
 void MainComponent::resized() {
     if (noteLayer != nullptr) noteLayer->setBounds(getLocalBounds());
     if (helpLayer != nullptr) helpLayer->setBounds(getLocalBounds());
-    if (!testMode && getWidth() >= kMinW) { settings().setValue("win.w", getWidth()); settings().setValue("win.h", getHeight()); settings().saveIfNeeded(); }
+    // (only noted here: the settings file saves itself a moment later. Before 2026-12-23 it was written to disk for every
+    // step while the student dragged the window's corner)
+    if (!testMode && getWidth() >= kMinW) { settings().setValue("win.w", getWidth()); settings().setValue("win.h", getHeight()); }
     relayout();
 }
 
@@ -409,6 +415,10 @@ void MainComponent::relayout() {
     repaint();
 }
 
+void MainComponent::repaintHit(Kind k, int index) {
+    for (auto& h : hits) if (h.kind == k && h.index == index) repaint(onScreen(h).expanded(2));
+}
+
 void MainComponent::layout() {
     hits.clear();
     layoutHeader();
@@ -504,10 +514,17 @@ void MainComponent::mouseMove(const juce::MouseEvent& e) {
     const int i = h ? h->index : -1;
     const bool clickable = h != nullptr && (k != card || cardClickable(itemAt(i)));
     setMouseCursor(clickable ? juce::MouseCursor::PointingHandCursor : juce::MouseCursor::NormalCursor);
-    if (k != hoverKind || i != hoverIndex) { hoverKind = k; hoverIndex = i; repaint(); }
+    hoverOver(k, i);
 }
 
-void MainComponent::mouseExit(const juce::MouseEvent&) { hoverKind = none; hoverIndex = -1; repaint(); }
+void MainComponent::mouseExit(const juce::MouseEvent&) { hoverOver(none, -1); }
+
+void MainComponent::hoverOver(Kind k, int index) {
+    if (k == hoverKind && index == hoverIndex) return;
+    repaintHit(hoverKind, hoverIndex);
+    hoverKind = k; hoverIndex = index;
+    repaintHit(k, index);
+}
 
 void MainComponent::mouseWheelMove(const juce::MouseEvent& e, const juce::MouseWheelDetails& w) {
     const auto pos = e.getPosition();
@@ -707,22 +724,51 @@ void MainComponent::showHelp(HelpLayer::Kind kind) {
 
 // ---- ten times a second --------------------------------------------------------------------------------------------------
 
+// Why only parts of the window are drawn (2026-12-23, Bernd's wish: make it faster): before, the whole window was drawn ten
+// times a second during a run, in the steps after it and while Assembler updated itself, and once more for every piece of a
+// download. Now only what moves is drawn again.
 void MainComponent::timerCallback() {
     if (++blinkTicks >= 7) {
         blinkTicks = 0; blinkOn = !blinkOn;
-        if (logBlinks > 0 && --logBlinks == 0) blinkOn = true;
-        if ((self && self->state() == SelfUpdate::newerOut) || (mode == finished && !logHandled)) repaint();
-    }
-    const bool selfBusy = self && (self->state() == SelfUpdate::downloading || self->state() == SelfUpdate::installing);
-    if (mode == running || selfBusy) repaint();
-    if (mode == after) {
-        // the Kilohearts Installer puts its plug-ins in the plug-in folders by itself: Assembler looks for them
-        if (!foundKilohearts && ++watchTicks >= 20) {
-            watchTicks = 0;
-            foundKilohearts = !kiloheartsFolders().isEmpty();
+        if (mode == finished && logBlinks > 0) {
+            if (--logBlinks == 0) blinkOn = true;
+            repaint(sideRect());
         }
-        repaint();
+        if (self && self->state() == SelfUpdate::newerOut) repaintFooter();
     }
+    if (self && (self->state() == SelfUpdate::downloading || self->state() == SelfUpdate::installing)) { repaintBar(); repaintFooter(); }
+    if (mode == running) { showRunStatus(); repaint(sideRect()); }
+    if (mode == after && !foundKilohearts && watchesKilohearts()) {
+        // the Kilohearts Installer puts its plug-ins in the plug-in folders by itself: Assembler looks for them
+        if (++watchTicks >= 20) { watchTicks = 0; foundKilohearts = !kiloheartsFolders().isEmpty(); }
+        repaint(sideRect());   // (the dot next to "Looking for your Kilohearts plug-ins")
+    }
+    // the license can also be entered in REAPER itself: every 2 seconds is soon enough (see Licenses::refresh)
+    if (mode != running && ++licenseTicks >= 20) {
+        licenseTicks = 0;
+        if (licenses.refresh()) relayout();
+    }
+}
+
+// what the run did since the last look: only the cards where something changed are drawn again
+void MainComponent::showRunStatus() {
+    if (!std::exchange(statusNews, false)) return;
+    const auto before = std::exchange(runStatus, runner.status());
+    for (auto& b : boxes) {
+        const auto& id = itemAt(b.item).id;
+        const auto was = before.find(id);
+        const auto is = runStatus.find(id);
+        if (is == runStatus.end()) continue;
+        if (was == before.end() || was->second.phase != is->second.phase || !juce::exactlyEqual(was->second.progress, is->second.progress))
+            repaint(b.r.getSmallestIntegerContainer().translated(0, HEADER - mainScrollY).getIntersection(mainRect()));
+    }
+}
+
+// (a download reports its progress very often: the timer draws that, a new layout is only needed for a new state)
+void MainComponent::selfUpdateChanged() {
+    if (self->state() == selfState) return;
+    selfState = self->state();
+    relayout();
 }
 
 } // namespace ada

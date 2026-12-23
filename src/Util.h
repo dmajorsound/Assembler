@@ -3,6 +3,7 @@
 // shell script Assembler writes on the Mac, Assembler's settings file and its log.
 #include <juce_core/juce_core.h>
 #include <juce_data_structures/juce_data_structures.h>
+#include <functional>
 #include <vector>
 
 namespace ada {
@@ -54,6 +55,10 @@ juce::Array<juce::File> applicationFolders();
 
 // Assembler's cache folder (downloads, the last manifest)
 juce::File cacheFolder();
+
+// does job(0) .. job(count - 1), several at the same time, and comes back when all are done. For waiting on the network:
+// the jobs run on other threads.
+void runInParallel(int count, int atOnce, const std::function<void(int)>& job);
 
 // "Mon, 05 May 2025 13:52:29 GMT" (an HTTP date, as in Last-Modified) as a time; juce::Time() when it can't be read
 juce::Time httpDate(const juce::String& s);

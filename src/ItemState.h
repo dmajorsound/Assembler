@@ -1,7 +1,7 @@
 #pragma once
 // What a tool's card says: the newest version, and how it stands on this computer (not installed, update, up to date ...).
 // Why its own file (2026-12-23, Bernd's wish: tidy up the code): these rules only need the list, the newest versions and what
-// is installed, not the window. The window works them out once whenever something changed and then only looks them up.
+// is installed, not the window.
 #include "Installed.h"
 #include "Look.h"
 

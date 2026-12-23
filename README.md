@@ -28,4 +28,4 @@ The dmajorsound tools (Ahh!, Alfred, Binocular, OLAAF) are installed exactly lik
 
 GitHub Actions (`.github/workflows/build.yml`) builds `Assembler_<version>_mac.dmg` and `Assembler_<version>_win64.exe`. "Run workflow" with a tag (e.g. `v1.0`) publishes a release. A Linux run first checks the manifest reader, the shortcut merge and the Mac install script and draws the window (`Assembler_window_pictures`).
 
-Code: `src/` (JUCE, C++17). `Manifest` reads the list and asks what is newest, `Installed` finds what is on the computer, `Runner` downloads and installs, `Reaper` backs up and merges REAPER's settings, `MainComponent` is the window.
+Code: `src/` (JUCE, C++17). One file for each job: `Manifest`, `Newest` and `Catalog` read the list and ask what is newest, `Installed` finds what is on the computer, `Runner` downloads, installs and removes (its files are listed at the top of `Runner.h`), `Reaper` backs up and merges REAPER's settings, `MainComponent` is the window (its files are listed at the top of `MainComponent.h`).

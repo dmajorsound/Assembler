@@ -35,6 +35,7 @@ public:
     void mouseUp(const juce::MouseEvent& e) override;
     void mouseWheelMove(const juce::MouseEvent& e, const juce::MouseWheelDetails& w) override;
     bool keyPressed(const juce::KeyPress& k) override;
+    void focusOfChildComponentChanged(FocusChangeType cause) override;
     bool isBusy() const { return runner.isRunning(); }
     void cancelRun() { runner.cancel(); }
     std::function<void()> onQuitForUpdate;
@@ -87,12 +88,18 @@ private:
     void darkModeSettingChanged() override { applyLook(); repaint(); }
     void textEditorTextChanged(juce::TextEditor&) override { mainScrollY = 0; relayout(); }
     void textEditorEscapeKeyPressed(juce::TextEditor&) override { searchBox.setText({}, true); }
+    void hoverOver(Kind k, int index);
+    void showRunStatus();
+    void selfUpdateChanged();
     void applyLook();
     void catalogChanged();
     void detect();
 
     // ---- where everything is ----
     void relayout();
+    void repaintHit(Kind k, int index);          // only this button or card
+    void repaintBar() { repaint(barBox.translated(0, HEADER - mainScrollY)); }
+    void repaintFooter() { repaint(0, getHeight() - FOOTER, getWidth(), FOOTER); }
     void layout();
     void layoutHeader();
     void layoutCards();
@@ -165,6 +172,7 @@ private:
     // what the student still has to do by hand after a run
     struct LeftToDo { std::vector<const ItemDef*> guided; bool restart = false, rescan = false; bool nothing() const { return guided.empty() && !restart; } };
     LeftToDo leftToDo() const;
+    bool watchesKilohearts() const;              // the steps on the side say that Assembler looks for its plug-ins
     void showAfterNote();
     void saveLogAs();
     void mailLogToSupport();
@@ -233,6 +241,7 @@ private:
 
     std::map<juce::String, ItemStatus> runStatus;
     std::vector<juce::String> runQueue;
+    bool statusNews = false;                     // the runner said something new (see showRunStatus)
     bool runUninstall = false;
     bool foundKilohearts = false;
     bool khOpened = false;                       // Assembler opened the Kilohearts Installer after this run (its steps show)
@@ -258,7 +267,7 @@ private:
     int hoverIndex = -1;
     Kind hoverKind = none;
     bool blinkOn = true;
-    int blinkTicks = 0, watchTicks = 0;
+    int blinkTicks = 0, watchTicks = 0, licenseTicks = 0;
 
     Licenses licenses;
     std::unique_ptr<NoteLayer> noteLayer;        // these two lie over the whole window (also over the search field)
@@ -266,6 +275,7 @@ private:
     std::unique_ptr<Catalog> catalog;
     Runner runner;
     std::unique_ptr<SelfUpdate> self;
+    SelfUpdate::State selfState = SelfUpdate::asking;       // as it was when the window was laid out
     std::unique_ptr<juce::Thread> detector;
     std::unique_ptr<juce::FileChooser> chooser;
     JUCE_DECLARE_WEAK_REFERENCEABLE(MainComponent)
